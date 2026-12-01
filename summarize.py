@@ -98,14 +98,26 @@ def parse_extraction(raw: str) -> dict[str, list[dict]]:
         raise ValueError("JSON の形が違います")
     result: dict[str, list[dict]] = {}
     for key in ("premises", "turns", "conclusions", "actions", "open"):
-        items = data.get(key) or []
-        result[key] = [item for item in items if isinstance(item, dict) and str(item.get("text", "")).strip()]
+        items = data.get(key)
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError(f"{key} が配列ではありません")
+        result[key] = [
+            item for item in items
+            if isinstance(item, dict) and isinstance(item.get("text"), (str, int, float)) and str(item["text"]).strip()
+        ]
     return result
 
 
 def valid_lines(item: dict, line_count: int) -> list[int]:
     lines = []
-    for value in item.get("lines") or []:
+    raw = item.get("lines")
+    if isinstance(raw, (str, int)) and not isinstance(raw, bool):
+        raw = [raw]  # 配列でなく 1 つだけ書かれた場合
+    if not isinstance(raw, list):
+        raw = []
+    for value in raw:
         match = re.fullmatch(r"L?(\d+)", str(value).strip())
         if match and 1 <= int(match.group(1)) <= line_count:
             lines.append(int(match.group(1)))
@@ -143,7 +155,8 @@ def summarize(memo: str, hint: str, complete: Callable[[str, str], str], title: 
     raw = complete(EXTRACT_SYSTEM, user_block(memo, hint, title))
     try:
         extraction = parse_extraction(raw)
-    except ValueError:
+        render_lists(extraction, line_count)  # 形のおかしい抽出は、ここで弾いて1回方式に回す
+    except (ValueError, TypeError, KeyError, AttributeError):
         text = complete(ONE_SHOT_SYSTEM, user_block(memo, hint, title))
         return {"summary": text.strip(), "mode": "one_shot", "unverified": None}
 

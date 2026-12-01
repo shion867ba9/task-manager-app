@@ -81,9 +81,23 @@ def get_config() -> LLMConfig | None:
         model=os.environ["LLM_MODEL"].strip(),
         auth_header=os.environ.get("LLM_AUTH_HEADER", "").strip(),
         extra_headers={str(k): str(v) for k, v in extra.items()},
-        max_tokens=int(os.environ.get("LLM_MAX_TOKENS") or 8000),
-        timeout=float(os.environ.get("LLM_TIMEOUT") or 120),
+        max_tokens=int(positive_number("LLM_MAX_TOKENS", 8000, whole=True)),
+        timeout=positive_number("LLM_TIMEOUT", 120),
     )
+
+
+def positive_number(key: str, default: float, whole: bool = False) -> float:
+    raw = (os.environ.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw) if whole else float(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        kind = "正の整数" if whole else "正の数"
+        raise LLMError(f"{key} は{kind}にしてください（現在: {raw}）")
+    return value
 
 
 def is_configured() -> bool:

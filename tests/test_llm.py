@@ -208,3 +208,41 @@ def test_retries_on_429_then_succeeds(gateway, monkeypatch) -> None:
     with pytest.raises(llm.LLMError, match="HTTP 429"):
         llm.complete("s", "u")
     assert len(FakeGateway.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "extraction",
+    ['{"conclusions": 1}', '{"conclusions": "決定"}', '[1, 2]', '{"actions": {"text": "x"}}'],
+)
+def test_malformed_extraction_falls_back(extraction: str) -> None:
+    replies = iter([extraction, "一発のまとめ"])
+    assert summarize.summarize(MEMO, "", lambda s, u: next(replies))["mode"] == "one_shot"
+
+
+def test_odd_but_usable_extraction_is_kept() -> None:
+    odd = {
+        "conclusions": [{"text": "決定事項", "lines": 4}, {"text": "行が文字列", "lines": "L5"}, {"text": "行が辞書", "lines": {"a": 1}}, "文字列だけ", {"text": None}],
+        "actions": None,
+        "open": [{"text": "x", "lines": [True, None, [1], 2.5, "abc", 6]}],
+    }
+    replies = iter([json.dumps(odd, ensure_ascii=False), "## 要点\n本文"])
+    result = summarize.summarize(MEMO, "", lambda s, u: next(replies))
+    assert result["mode"] == "two_stage" and result["unverified"] == 1
+    text = result["summary"]
+    assert "- 決定事項（根拠: L4）" in text and "- 行が文字列（根拠: L5）" in text and "- 行が辞書（**要確認**" in text
+    assert "- x（根拠: L6）" in text and "文字列だけ" not in text
+
+
+def test_bad_numeric_settings_do_not_break_pages(ctx, gateway, monkeypatch) -> None:
+    ctx.db.session.add(ctx.TaskWorkLog(task_id=1, memo=MEMO))
+    ctx.db.session.commit()
+    c = ctx.app.test_client()
+    for key, value in [("LLM_TIMEOUT", "120s"), ("LLM_MAX_TOKENS", "abc"), ("LLM_MAX_TOKENS", "0"), ("LLM_MAX_TOKENS", "1.5")]:
+        set_env(monkeypatch, "openai", gateway, **{key: value})
+        with pytest.raises(llm.LLMError, match=key):
+            llm.get_config()
+        assert c.get("/worklog/page/1").status_code == 200
+        assert c.get("/settings/llm").status_code == 200
+        assert key in c.post("/api/llm/test").get_json()["message"]
+        assert c.post("/api/worklog/1/summarize").status_code == 502
+        monkeypatch.delenv(key)

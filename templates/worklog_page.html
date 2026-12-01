@@ -9,6 +9,7 @@
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/easymde/dist/easymde.min.css">
 <script src="https://unpkg.com/easymde/dist/easymde.min.js"></script>
+<script src="{{ url_for('static', filename='js/safe_markdown.js') }}"></script>
 
 <div class="mb-2 d-flex flex-wrap align-items-center" style="gap:.5rem;">
   <span>作業時刻：</span>
@@ -89,6 +90,10 @@
   <textarea id="prompt-fallback" class="form-control mb-2" rows="4" readonly style="display:none;"></textarea>
   <textarea id="summary-editor" class="form-control" rows="10"
             placeholder="ここにまとめが入ります。手で書いても、貼り付けても構いません">{{ worklog.summary or "" }}</textarea>
+  <div id="summary-draft-box" class="mt-2" style="display:none;">
+    <div class="small text-muted mb-1">LLM の下書き（まとめ欄には入れていません。必要な部分を写してください）</div>
+    <textarea id="summary-draft" class="form-control" rows="8" readonly></textarea>
+  </div>
   <div id="summary-preview" class="border rounded p-2 mt-2" style="background:#f8f8f8;"></div>
   <div class="small text-muted mt-1">「根拠: L12」はメモの12行目を指します。<b>要確認</b> の付いた項目は、メモに根拠の行が見つからなかったものです。</div>
 </div>
@@ -298,7 +303,7 @@ const PIN_PATTERN = /^\s*(?:[-*]\s+)?(?:::pin::|\[!重要\])\s*/;
 function renderAll() {
   const md = easyMDE.value();
   const preview = document.getElementById('memo-preview');
-  preview.innerHTML = marked.parse(md.replace(/^(\s*(?:[-*]\s+)?)(?:::pin::|\[!重要\])\s*/gm, '$1📌 '));
+  preview.innerHTML = renderMarkdownSafe(md.replace(/^(\s*(?:[-*]\s+)?)(?:::pin::|\[!重要\])\s*/gm, '$1📌 '));
 
   let toc = "";
   preview.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h, idx) => {
@@ -424,7 +429,7 @@ function markUnsaved() {
 }
 function renderSummary() {
   const md = $('#summary-editor').val();
-  $('#summary-preview').html(md.trim() ? marked.parse(md) : '<span class="text-muted small">（まとめはまだありません）</span>');
+  $('#summary-preview').html(md.trim() ? renderMarkdownSafe(md) : '<span class="text-muted small">（まとめはまだありません）</span>');
 }
 $('#summary-editor, #flow-hint').on('input', function() {
   renderSummary();
@@ -435,9 +440,19 @@ renderSummary();
 $('#summarize-btn').on('click', function() {
   if ($('#summary-editor').val().trim() && !confirm('いまのまとめを、新しい下書きで置き換えますか？')) return;
   const button = $(this).prop('disabled', true);
+  const summaryAtStart = $('#summary-editor').val();
+  $('#summary-draft-box').hide();
   $('#summary-status').text('作成中…（1〜2分かかることがあります）');
   $.post(`/api/worklog/${WORKLOG_ID}/summarize`, { memo: easyMDE.value(), flow_hint: $('#flow-hint').val() })
     .done(function(result) {
+      // 待っている間にまとめ欄が編集されていたら、黙って上書きしない
+      const edited = $('#summary-editor').val() !== summaryAtStart;
+      if (edited && !confirm('作成を待つ間にまとめ欄が編集されました。新しい下書きで置き換えますか？\n（キャンセルすると、下書きは欄の下に別に表示します）')) {
+        $('#summary-draft').val(result.summary);
+        $('#summary-draft-box').show();
+        $('#summary-status').text('まとめ欄はそのままにして、下書きを欄の下に表示しました。');
+        return;
+      }
       $('#summary-editor').val(result.summary);
       renderSummary();
       markUnsaved();
