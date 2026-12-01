@@ -12,7 +12,7 @@
     {% for pj in projects %}
     <tr>
       <td>{{ pj.id }}</td>
-      <td><a href="{{ url_for('project_detail', project_id=pj.id) }}">{{ pj.name }}</a></td>
+      <td><a href="{{ url_for('project_detail', project_id=pj.id) }}">{{ pj.display_name }}</a></td>
       <td>{{ pj.description }}</td>
       <td>{{ pj.progress }}%</td>
       <td>{{ pj.status }}</td>

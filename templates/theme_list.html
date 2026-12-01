@@ -12,12 +12,12 @@
     {% for th in themes %}
     <tr>
       <td>{{ th.id }}</td>
-      <td><a href="{{ url_for('theme_detail', theme_id=th.id) }}">{{ th.name }}</a></td>
+      <td><a href="{{ url_for('theme_detail', theme_id=th.id) }}">{{ th.display_name }}</a></td>
       <td>{{ th.description }}</td>
       <td>{{ th.progress }}%</td>
       <td>{{ th.status }}</td>
       <td>
-        {{ th.project.name if th.project_id and projects[th.project_id] else '' }}
+        {{ th.project.display_name if th.project_id and projects[th.project_id] else '' }}
       </td>
       <td>
         {{ th.scheduled_start or '' }} ～ {{ th.scheduled_end or '' }}

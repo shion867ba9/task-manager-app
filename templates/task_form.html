@@ -17,7 +17,7 @@
     {% for pj in projects %}
       <option value="{{ pj.id }}" data-color="{{ pj.color or '#ccc' }}"
         {% if selected_project_id and selected_project_id|string == pj.id|string %}selected{% endif %}>
-        {{ pj.name }}
+        {{ pj.display_name }}
       </option>
     {% endfor %}
   </select>
@@ -31,7 +31,7 @@
         data-color="{{ th.project.color if th.project else '#ccc' }}"
         data-project="{{ th.project_id or '' }}"
         {% if selected_theme_id and selected_theme_id|string == th.id|string %}selected{% endif %}>
-        {{ th.name }}
+        {{ th.display_name }}
       </option>
     {% endfor %}
   </select>

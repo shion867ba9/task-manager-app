@@ -16,7 +16,7 @@
     <select id="project-filter" class="form-control d-inline-block" style="width:150px;">
       <option value="">全て</option>
       {% for pj in projects %}
-      <option value="{{ pj.id }}">{{ pj.name }}</option>
+      <option value="{{ pj.id }}">{{ pj.display_name }}</option>
       {% endfor %}
     </select>
   </label>

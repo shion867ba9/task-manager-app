@@ -15,13 +15,13 @@
         <label>プロジェクト</label>
         <select name="project_id" id="edit_project_id" class="form-control mb-2">
           {% for pj in projects %}
-            <option value="{{ pj.id }}">{{ pj.name }}</option>
+            <option value="{{ pj.id }}">{{ pj.display_name }}</option>
           {% endfor %}
         </select>
         <label>テーマ</label>
         <select name="theme_id" id="edit_theme_id" class="form-control mb-2">
           {% for th in themes %}
-            <option value="{{ th.id }}">{{ th.name }}</option>
+            <option value="{{ th.id }}">{{ th.display_name }}</option>
           {% endfor %}
         </select>
 
@@ -78,7 +78,7 @@
 </div>
 
 <!-- タスク追加用モーダル -->
-<button class="btn btn-primary my-2" data-toggle="modal" data-target="#addTaskModal">新規タスク追加</button>
+<button class="btn btn-primary my-2" data-bs-toggle="modal" data-bs-target="#addTaskModal">新規タスク追加</button>
 <div class="modal fade" id="addTaskModal" tabindex="-1" role="dialog">
   <div class="modal-dialog" role="document"><form method="post" action="{{ url_for('create_task') }}">
     <div class="modal-content">
@@ -88,17 +88,19 @@
       <div class="modal-body">
         
           <label>プロジェクト</label>
+          <button type="button" class="btn btn-sm btn-outline-primary float-end py-0 quick-create" data-kind="project" title="プロジェクトをその場で作る">＋ 新規</button>
           <select name="project_id" id="add_project_id" class="form-control mb-2">
             <option value="">--- 未選択 ---</option>
             {% for pj in projects %}
-              <option value="{{ pj.id }}">{{ pj.name }}</option>
+              <option value="{{ pj.id }}">{{ pj.display_name }}</option>
             {% endfor %}
           </select>
           <label>テーマ</label>
+          <button type="button" class="btn btn-sm btn-outline-primary float-end py-0 quick-create" data-kind="theme" title="テーマをその場で作る">＋ 新規</button>
           <select name="theme_id" id="add_theme_id" class="form-control mb-2">
             <option value="">--- 未選択 ---</option>
             {% for th in themes %}
-              <option value="{{ th.id }}" data-project="{{ th.project_id }}">{{ th.name }}</option>
+              <option value="{{ th.id }}" data-project="{{ th.project_id }}">{{ th.display_name }}</option>
             {% endfor %}
           </select>
         <input type="text" name="title" class="form-control mb-2" placeholder="タイトル" required>
@@ -151,6 +153,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/quick_create.js') }}"></script>
 <style>
 .selected {
   border: 2px solid #d9534f !important;
