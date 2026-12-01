@@ -62,3 +62,13 @@ def test_existing_db_gets_code_column(tmp_path, monkeypatch) -> None:
         assert m.app.test_client().get("/worklog/page/1").status_code == 200
         m.db.session.remove()
     sys.modules.pop("app", None)
+
+
+def test_next_code_never_suggests_reserved_range(ctx) -> None:
+    ctx.db.session.add(ctx.Project(name="x", code="P899"))
+    ctx.db.session.commit()
+    assert ctx.next_code("project") == "P1000"
+    ctx.db.session.add(ctx.Project(name="y", code="P1000"))
+    ctx.db.session.add(ctx.Project(name="z", code="P950"))
+    ctx.db.session.commit()
+    assert ctx.next_code("project") == "P1001"

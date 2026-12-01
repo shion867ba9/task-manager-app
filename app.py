@@ -153,7 +153,7 @@ class WorkSession(db.Model):  # 作業ページを開いていた区間（自動
 
 
 CODE_PREFIX = {'project': 'P', 'theme': 'T'}
-CODE_RESERVED_FROM = 900  # 900番台は手入力用（P999 など）。次の番号の計算に入れない
+CODE_RESERVED = range(900, 1000)  # 900番台は手入力用（P999 など）。次の番号の計算に入れず、提案もしない
 
 
 def next_code(kind):
@@ -162,9 +162,12 @@ def next_code(kind):
     numbers = []
     for (code,) in db.session.query(model.code).filter(model.code.isnot(None)).all():
         m = re.fullmatch(rf'{prefix}(\d+)', code.strip(), flags=re.IGNORECASE)
-        if m and int(m.group(1)) < CODE_RESERVED_FROM:
+        if m and int(m.group(1)) not in CODE_RESERVED:
             numbers.append(int(m.group(1)))
-    return f"{prefix}{max(numbers, default=0) + 1:03d}"
+    candidate = max(numbers, default=0) + 1
+    if candidate in CODE_RESERVED:
+        candidate = CODE_RESERVED.stop  # 899 の次は予約帯を飛ばして 1000
+    return f"{prefix}{candidate:03d}"
 
 
 def form_code(kind, creating):
