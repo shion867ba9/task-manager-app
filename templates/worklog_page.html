@@ -1,124 +1,72 @@
 {% extends 'base.html' %}
 {% block content %}
-<h2>作業実績：{{ worklog.task.title if worklog.task else '' }}</h2>
+<h2>作業実績：{{ worklog.task.title if worklog.task else '(フリーログ)' }}</h2>
+<div class="text-muted mb-2">
+  {% if project %}{{ project.name }}{% endif %}{% if theme %} / {{ theme.name }}{% endif %}
+  <a href="{{ url_for('edit_worklog', worklog_id=worklog.id) }}" class="ms-2 small">タスク・時刻を編集</a>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/easymde/dist/easymde.min.css">
+<script src="https://unpkg.com/easymde/dist/easymde.min.js"></script>
 
-<div class="mb-3">
-  <label>作業時刻： </label>
-  <button id="start-btn" class="btn btn-success">作業開始</button>
+<div class="mb-2 d-flex flex-wrap align-items-center" style="gap:.5rem;">
+  <span>作業時刻：</span>
+  <button id="start-btn" class="btn btn-sm btn-success">作業開始</button>
   <span id="start-time">{{ worklog.start_at or "未記録" }}</span>
-  <button id="end-btn" class="btn btn-danger">作業終了</button>
+  <button id="end-btn" class="btn btn-sm btn-danger">作業終了</button>
   <span id="end-time">{{ worklog.end_at or "未記録" }}</span>
-  <!-- <span id="timer-display" class="mx-3">00:00</span> -->
+  <span class="text-muted small ms-3" title="このページを表示していた時間の合計（自動記録）">
+    開いていた時間: <span id="session-total">-</span>（<span id="session-count">{{ session_count }}</span>回）
+  </span>
+  <button id="pomodoro-toggle" class="btn btn-sm btn-outline-secondary ms-auto" title="ポモドーロタイマーを開く/畳む">
+    🍅 <span id="pomodoro-mini">25:00</span>
+  </button>
 </div>
 
-<!-- Pomodoroタイマーコンポーネント -->
-<div id="pomodoro-config-panel" style="margin-bottom:2em;">
-  <!-- タイマー本体はここに置く（visibleなら表示、非表示なら消える） -->
-  <div id="pomodoro-timer-box" style="margin-bottom:1em;">
-    <div class="d-flex align-items-center">
-      <div id="pomodoro-time" style="font-size:2.5em;font-weight:bold;min-width:120px;">25:00</div>
-      <div class="ml-4" style="font-size:1.2em;">セット: <span id="pomodoro-lap">1</span>/<span id="pomodoro-max-lap">4</span></div>
-      <button id="pomodoro-config-btn" class="btn btn-light ml-4" title="設定"><span>⚙️</span></button>
-      <button id="pomodoro-startstop-btn" class="btn btn-success ml-2" title="開始/停止"><span id="pomodoro-ss-icon">▶️</span></button>
-      <button id="pomodoro-reset-btn" class="btn btn-danger ml-2" title="リセット"><span>🔄</span></button>
-    </div>
+<!-- ポモドーロ（既定は畳む。開閉はブラウザに記憶） -->
+<div id="pomodoro-panel" class="border rounded p-2 mb-3" style="display:none;">
+  <div class="d-flex align-items-center flex-wrap" style="gap:.75rem;">
+    <div id="pomodoro-time" style="font-size:2.2em;font-weight:bold;min-width:110px;">25:00</div>
+    <div>セット: <span id="pomodoro-lap">1</span>/<span id="pomodoro-max-lap">4</span></div>
+    <button id="pomodoro-startstop-btn" class="btn btn-success" title="開始/停止"><span id="pomodoro-ss-icon">▶️</span></button>
+    <button id="pomodoro-reset-btn" class="btn btn-danger" title="リセット">🔄</button>
+    <button id="pomodoro-config-btn" class="btn btn-light" title="設定">⚙️</button>
   </div>
-  <!-- 設定パネル（常時表示） -->
-  <div id="pomodoro-config-modal" style="display:none; margin-top:1em;">
-    <label>作業時間（分）：<input type="number" id="pomodoro-work" value="25" min="1" style="width:4em;"></label>
-    <label class="ml-2">休憩時間（分）：<input type="number" id="pomodoro-break" value="5" min="1" style="width:4em;"></label>
-    <label class="ml-2">セット数：<input type="number" id="pomodoro-sets" value="4" min="1" style="width:3em;"></label>
-    <button id="pomodoro-save-btn" class="btn btn-sm btn-primary ml-2">保存</button>
-    <button id="pomodoro-hide-btn" class="btn btn-sm btn-secondary ml-2">閉じる</button>
-
-
-  <!-- 「タイマーを表示」チェックは常時 -->
-  <div class="mt-2">
-    <label><input type="checkbox" id="pomodoro-visible" checked> タイマーを表示</label>
+  <div id="pomodoro-config" style="display:none; margin-top:.75em;">
+    <label>作業（分）：<input type="number" id="pomodoro-work" value="25" min="1" style="width:4em;"></label>
+    <label class="ms-2">休憩（分）：<input type="number" id="pomodoro-break" value="5" min="1" style="width:4em;"></label>
+    <label class="ms-2">セット数：<input type="number" id="pomodoro-sets" value="4" min="1" style="width:3em;"></label>
+    <button id="pomodoro-save-btn" class="btn btn-sm btn-primary ms-2">保存</button>
   </div>
 </div>
 
-
-  </div>
-    <div class="input-group my-2" style="max-width:400px;">
-    <input id="memo-search" type="text" class="form-control" placeholder="メモ内検索">
-    <div class="input-group-append">
-      <button id="search-btn" class="btn btn-outline-secondary" type="button">検索</button>
-    </div>
-  </div>
-
-<div class="mb-3">
-    <label>予定タスク</label>
-    <select name="task_id" class="form-control" id="task-select" {% if worklog.id %}disabled{% endif %}>
-        <option value="">--フリーログ--</option>
-        {% for t in tasks %}
-        <option value="{{ t.id }}" {% if selected_task and t.id == selected_task.id %}selected{% endif %}>
-            {{ t.title }} ({{ t.scheduled_start }})
-        </option>
-        {% endfor %}
-    </select>
+<div class="d-flex align-items-center my-2" style="gap:.5rem; max-width:520px;">
+  <input id="memo-search" type="text" class="form-control" placeholder="メモ内検索（Enterで次へ）">
+  <span id="memo-search-count" class="text-muted small" style="white-space:nowrap;"></span>
 </div>
 
+<div id="memo-pinned" class="my-2"></div>
 <div class="mb-2">
-  <input type="file" id="image-upload" style="display:none;">
+  <b>目次</b>
+  <div id="memo-toc" class="my-1"></div>
 </div>
 
-<!-- 目次・ピン留め・検索・テンプレ一括デモ（JS付き） -->
-<div class="mb-2">
-  <input type="file" id="image-upload" style="display:none;">
-  <!-- <button id="upload-image-btn" class="btn btn-secondary">画像を挿入</button> -->
-  <!-- <div id="memo-toc" class="small"></div> -->
-    <label><b>目次</b></label>
-  <div id="memo-toc" class="my-2"></div>
-  <!-- <div id="memo-preview" class="markdown-body"></div> -->
-
-  <!-- <input type="text" id="memo-search" class="form-control form-control-sm my-1" placeholder="メモ内検索..."> -->
-  <div id="memo-pinned" class="my-2 text-danger mb-1"></div>
-  <!-- <select id="template-select" class="form-control form-control-sm mb-2" style="width:220px; display:inline-block;">
-    <option value="">テンプレート選択</option>
-    <option value="meeting">会議メモ</option>
-    <option value="review">ふりかえり</option>
-  </select> -->
-
-  <!-- サマリー集約：TOCとあまりやってることが変わらないので使用しない -->
-  <!-- <button id="summary-toggle" class="btn btn-sm btn-outline-secondary">サマリービュー</button> -->
-  <!-- <button id="summary-btn" class="btn btn-outline-secondary btn-sm">サマリー</button>
-  <div id="summary-area" class="border p-2 mt-2" style="background:#f9f9f9;min-height:60px;"></div> -->
-
+<div class="form-check mb-2">
+  <input type="checkbox" class="form-check-input" id="previewOnlyToggle" checked>
+  <label class="form-check-label" for="previewOnlyToggle">閲覧モード（メモ欄を非表示）</label>
 </div>
 
-
-<form method="post" enctype="multipart/form-data"></form>
-  <!-- CDNリンク: head部 -->
-  <link rel="stylesheet" href="https://unpkg.com/easymde/dist/easymde.min.css">
-  <script src="https://unpkg.com/easymde/dist/easymde.min.js"></script>
-
-  <!-- テキストボックスの表示・非表示切り替え -->
-  <div class="form-group form-check">
-    <input type="checkbox" class="form-check-input" id="previewOnlyToggle" checked>
-    <label class="form-check-label" for="previewOnlyToggle">閲覧モード（メモ欄を非表示）</label>
-  </div>
-
-
-<!-- メモ欄本体 -->
 <label for="memo-editor"><b>作業メモ（MD）</b></label>
 <textarea id="memo-editor" name="memo" rows="20">{{ worklog.memo or "" }}</textarea>
 
-<!-- プレビュー -->
 <div id="memo-preview" class="border rounded p-2 mt-2" style="min-height:120px;background:#f8f8f8"></div>
-  
-  <!-- デモ実装 -->
-  <!-- <div id="memo-preview" class="border rounded p-2 mt-2" style="min-height:120px;background:#f8f8f8"></div> -->
-  <div id="memo-progress" class="mt-2"></div>
+<div id="memo-progress" class="mt-2"></div>
 
-  <!-- <textarea id="memo-textarea" class="form-control" rows="15" style="font-family:monospace;">{{ worklog.memo or "" }}</textarea> -->
-  <div class="mt-2">
-    <button id="save-btn" class="btn btn-primary">保存</button>
-  </div>
-
-</form>
+<div class="mt-2 d-flex align-items-center" style="gap:.75rem;">
+  <button id="save-btn" class="btn btn-primary">保存</button>
+  <span id="save-status" class="text-muted small"></span>
+</div>
 
 {% if img_urls %}
 <div class="my-3">
@@ -134,435 +82,320 @@
 {% endblock %}
 
 {% block scripts %}
+<style>
+#memo-preview mark.current { background: #ff9632; }
+#memo-pinned .pin-line { background: #fff8d6; border-left: 4px solid #e0b400; padding: 2px 8px; margin-bottom: 2px; }
+</style>
 <script>
-let pomo = {
-  work: 25,        // 作業時間（分）
-  break: 5,        // 休憩時間（分）
-  sets: 4,         // 最大セット数
-  phase: 'work',   // 'work' or 'break'
-  lap: 1,
-  time: 25*60,     // 秒
-  running: false,
-  interval: null,
-};
+const WORKLOG_ID = {{ worklog.id }};
 
-let timer = null, seconds = 0, pomoState = 'work', pomoCount = 0;
+// ---- ポモドーロ ----
+let pomo = { work: 25, break: 5, sets: 4, phase: 'work', lap: 1, time: 25 * 60, running: false, interval: null };
 
-function updateTimer() {
-  let m = String(Math.floor(seconds / 60)).padStart(2, '0');
-  let s = String(seconds % 60).padStart(2, '0');
-  $('#timer-display').text(`${m}:${s}`);
-}
 function updatePomodoroUI() {
-  // 時計表示
-  let min = Math.floor(pomo.time / 60).toString().padStart(2,'0');
-  let sec = (pomo.time % 60).toString().padStart(2,'0');
-  document.getElementById('pomodoro-time').innerText = `${min}:${sec}`;
-  // セット数
-  document.getElementById('pomodoro-lap').innerText = pomo.lap;
-  document.getElementById('pomodoro-max-lap').innerText = pomo.sets;
-  document.getElementById('pomodoro-ss-icon').innerText = pomo.running ? '⏸️' : '▶️';
-  document.getElementById('pomodoro-time').style.color = (pomo.phase === 'work') ? '#2a8f2a' : '#2060a0';
+  const min = Math.floor(pomo.time / 60).toString().padStart(2, '0');
+  const sec = (pomo.time % 60).toString().padStart(2, '0');
+  const color = (pomo.phase === 'work') ? '#2a8f2a' : '#2060a0';
+  $('#pomodoro-time').text(`${min}:${sec}`).css('color', color);
+  $('#pomodoro-mini').text(`${min}:${sec}`).css('color', pomo.running ? color : '');
+  $('#pomodoro-lap').text(pomo.lap);
+  $('#pomodoro-max-lap').text(pomo.sets);
+  $('#pomodoro-ss-icon').text(pomo.running ? '⏸️' : '▶️');
 }
-
+function pomoStop() {
+  pomo.running = false;
+  clearInterval(pomo.interval);
+  pomo.interval = null;
+}
 function pomoTick() {
   if (pomo.time > 0) {
     pomo.time--;
     updatePomodoroUI();
+    return;
+  }
+  if (pomo.phase === 'work') {
+    pomo.phase = 'break';
+    pomo.time = pomo.break * 60;
+    updatePomodoroUI();
+    alert('休憩時間です！');
+  } else if (pomo.lap < pomo.sets) {
+    pomo.lap++;
+    pomo.phase = 'work';
+    pomo.time = pomo.work * 60;
+    updatePomodoroUI();
+    alert('次の作業セット開始！');
   } else {
-    if (pomo.phase === 'work') {
-      pomo.phase = 'break';
-      pomo.time = pomo.break * 60;
-      updatePomodoroUI();
-      alert('休憩時間です！');
-    } else {
-      if (pomo.lap < pomo.sets) {
-        pomo.lap++;
-        pomo.phase = 'work';
-        pomo.time = pomo.work * 60;
-        updatePomodoroUI();
-        alert('次の作業セット開始！');
-      } else {
-        pomo.running = false;
-        clearInterval(pomo.interval);
-        pomo.interval = null;
-        updatePomodoroUI();
-        alert('ポモドーロ完了！');
-      }
-    }
+    pomoStop();
+    updatePomodoroUI();
+    alert('ポモドーロ完了！');
   }
 }
-
-function pomoStartStop() {
-  if (pomo.running) {
-    pomo.running = false;
-    clearInterval(pomo.interval);
-    pomo.interval = null;
-  } else {
-    pomo.running = true;
-    pomo.interval = setInterval(pomoTick, 1000);
-  }
-  updatePomodoroUI();
-}
-
 function pomoReset() {
-  pomo.running = false;
-  clearInterval(pomo.interval);
-  pomo.interval = null;
+  pomoStop();
   pomo.phase = 'work';
   pomo.lap = 1;
   pomo.time = pomo.work * 60;
   updatePomodoroUI();
 }
-
-document.addEventListener('DOMContentLoaded', function(){
+function setPomodoroOpen(open) {
+  $('#pomodoro-panel').toggle(open);
+  localStorage.setItem('pomodoroOpen', open ? '1' : '0');
+}
+$('#pomodoro-toggle').on('click', () => setPomodoroOpen(!$('#pomodoro-panel').is(':visible')));
+$('#pomodoro-startstop-btn').on('click', function() {
+  if (pomo.running) {
+    pomoStop();
+  } else {
+    pomo.running = true;
+    pomo.interval = setInterval(pomoTick, 1000);
+  }
   updatePomodoroUI();
+});
+$('#pomodoro-reset-btn').on('click', pomoReset);
+$('#pomodoro-config-btn').on('click', () => $('#pomodoro-config').toggle());
+$('#pomodoro-save-btn').on('click', function() {
+  pomo.work = parseInt($('#pomodoro-work').val()) || 25;
+  pomo.break = parseInt($('#pomodoro-break').val()) || 5;
+  pomo.sets = parseInt($('#pomodoro-sets').val()) || 4;
+  pomoReset();
+  $('#pomodoro-config').hide();
+});
+setPomodoroOpen(localStorage.getItem('pomodoroOpen') === '1');
+updatePomodoroUI();
 
-  document.getElementById('pomodoro-config-btn').onclick = function(){
-    document.getElementById('pomodoro-config-modal').style.display = 'block';
-  };
-  document.getElementById('pomodoro-hide-btn').onclick = function(){
-    document.getElementById('pomodoro-config-modal').style.display = 'none';
-  };
-  document.getElementById('pomodoro-save-btn').onclick = function(){
-    pomo.work = parseInt(document.getElementById('pomodoro-work').value);
-    pomo.break = parseInt(document.getElementById('pomodoro-break').value);
-    pomo.sets = parseInt(document.getElementById('pomodoro-sets').value);
-    pomoReset();
-    document.getElementById('pomodoro-config-modal').style.display = 'none';
-    document.getElementById('pomodoro-max-lap').innerText = pomo.sets;
-  };
-  document.getElementById('pomodoro-startstop-btn').onclick = pomoStartStop;
-  document.getElementById('pomodoro-reset-btn').onclick = pomoReset;
-
-  // タイマー表示ON/OFF
-  document.getElementById('pomodoro-visible').onchange = function(){
-    document.getElementById('pomodoro-timer-box').style.display = this.checked ? '' : 'none';
-  };
+// ---- 作業時刻（手動） ----
+$('#start-btn').on('click', function() {
+  fetch(`/api/worklog/set_start/${WORKLOG_ID}`, { method: 'POST' })
+    .then(res => res.json()).then(data => $('#start-time').text(data.time));
+});
+$('#end-btn').on('click', function() {
+  fetch(`/api/worklog/set_end/${WORKLOG_ID}`, { method: 'POST' })
+    .then(res => res.json()).then(data => $('#end-time').text(data.time));
 });
 
-$('#start-btn').on('click', function(e){
-e.preventDefault();
-fetch('/api/worklog/set_start/{{ worklog.id }}', {method: 'POST'})
-    .then(res => res.json())
-    .then(data => {
-    $('#start-time').text(data.time);
-    });
-});
-$('#end-btn').on('click', function(e){
-e.preventDefault();
-fetch('/api/worklog/set_end/{{ worklog.id }}', {method: 'POST'})
-    .then(res => res.json())
-    .then(data => {
-    $('#end-time').text(data.time);
-    });
-});
+// ---- 開いていた時間（自動）: 表示中だけ数え、隠れたら区切る。合計はサーバの値を正とする ----
+const SESSION_GAP_MS = 120000;
+let sessionId = null;
+let sessionTotal = {{ session_total }};  // サーバが最後に返した合計（秒）
+let sessionSyncedAt = null;              // その合計を受け取った時刻
+function formatDuration(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h ? `${h}時間${m}分` : `${m}分`;
+}
+function sinceSync() {
+  if (!sessionId || !sessionSyncedAt) return 0;
+  const elapsed = Date.now() - sessionSyncedAt;
+  return elapsed > SESSION_GAP_MS ? 0 : Math.floor(elapsed / 1000);  // 長く途切れた分は足さない
+}
+function renderSessionTotal() {
+  $('#session-total').text(formatDuration(sessionTotal + sinceSync()));
+}
+function openSession() {
+  if (sessionId !== null) return;
+  sessionId = 0; // 二重に開かないための印
+  fetch(`/api/worklog/${WORKLOG_ID}/session/open`, { method: 'POST' })
+    .then(res => res.json()).then(data => {
+      $('#start-time').text(data.start_at);
+      if (document.hidden) {
+        // 応答を待つ間に隠れた場合は、数えずにすぐ閉じる
+        navigator.sendBeacon(`/api/session/${data.session_id}/close`);
+        sessionId = null;
+        return;
+      }
+      sessionId = data.session_id;
+      sessionSyncedAt = Date.now();
+      $('#session-count').text(parseInt($('#session-count').text()) + 1);
+      renderSessionTotal();
+    }).catch(() => { sessionId = null; });
+}
+function closeSession() {
+  if (!sessionId) return;
+  navigator.sendBeacon(`/api/session/${sessionId}/close`);
+  sessionTotal += sinceSync();
+  sessionId = null;
+  sessionSyncedAt = null;
+}
+function beatSession() {
+  if (!sessionId || document.hidden) return;
+  fetch(`/api/session/${sessionId}/beat`, { method: 'POST' })
+    .then(res => res.json()).then(data => {
+      if (!sessionId) return;
+      sessionId = data.session_id;  // 長く途切れたあとは、サーバが新しい区間に切り替える
+      sessionTotal = data.total_seconds;
+      sessionSyncedAt = Date.now();
+      $('#session-count').text(data.session_count);
+      renderSessionTotal();
+    }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => document.hidden ? closeSession() : openSession());
+window.addEventListener('pagehide', closeSession);
+setInterval(function() {
+  beatSession();
+  renderSessionTotal();
+}, 30000);
+renderSessionTotal();
+if (!document.hidden) openSession();
 
-
-// $('#start-timer').on('click', function(){ startPomodoro(); });
-// $('#end-timer').on('click', function(){ if(timer) clearInterval(timer); });
-
-$('#upload-image-btn').on('click', function(){ $('#image-upload').click(); });
-$('#image-upload').on('change', function(e){
-  var file = e.target.files[0];
-  var formData = new FormData();
-  formData.append('file', file);
-  formData.append('worklog_id', '{{ worklog.id }}');
-  $.ajax({
-    url: '/upload',
-    type: 'POST',
-    data: formData,
-    contentType: false, processData: false,
-    success: function(resp){
-      let md = `![${file.name}](${resp.url})\n`;
-      let $ta = $('#memo-textarea');
-      let curPos = $ta.prop('selectionStart');
-      let text = $ta.val();
-      $ta.val(text.slice(0, curPos) + md + text.slice(curPos));
-    }
-  });
-});
-$('#save-btn').on('click', function(){
-  const memoValue = easyMDE.value();
-  $.post('', { memo: memoValue }, function(){
-    alert('保存しました');
-    // 保存後にプレビュー更新したい場合（任意）
-    $('#memo-preview').html(parseMarkdown(memoValue));
-  });
-});
-
-
+// ---- エディタ ----
 const easyMDE = new EasyMDE({
   element: document.getElementById("memo-editor"),
   spellChecker: false,
-  autofocus: true,
-  autosave: { enabled: true, uniqueId: "worklog-{{ worklog.id }}" },
-  previewRender: function(plainText) { return EasyMDE.prototype.markdown(plainText); },
+  autofocus: false,
   placeholder: "ここに作業メモや議事メモ、コード、スクリーンショットなどをMarkdownで自由に記入できます",
 });
 
-// 画像ペースト対応
+function uploadImage(file) {
+  const formData = new FormData();
+  formData.append("image", file);
+  formData.append("worklog_id", WORKLOG_ID);
+  fetch("/upload_image", { method: "POST", body: formData })
+    .then(res => res.json()).then(data => {
+      if (!data.url) return alert("画像アップロードに失敗しました");
+      easyMDE.codemirror.replaceRange(`\n![](${data.url})\n`, easyMDE.codemirror.getCursor());
+    });
+}
 easyMDE.codemirror.on("paste", function(cm, event) {
   const items = (event.clipboardData || event.originalEvent.clipboardData).items;
-  for (let i=0; i < items.length; i++) {
-    if (items[i].kind === "file") {
-      const file = items[i].getAsFile();
-      uploadImage(file);
-    }
+  for (const item of items) {
+    if (item.kind === "file") uploadImage(item.getAsFile());
   }
 });
-// D&Dにも対応
 easyMDE.codemirror.on("drop", function(cm, event) {
-  const files = event.dataTransfer.files;
-  for (let i=0; i < files.length; i++) {
-    uploadImage(files[i]);
-  }
+  for (const file of event.dataTransfer.files) uploadImage(file);
 });
 
-function uploadImage(file) {
-  let formData = new FormData();
-  formData.append("image", file);
-  formData.append("worklog_id", "{{ worklog.id }}");
-  console.log("uploading image for worklog_id:", "{{ worklog.id }}"); // デバッグ用
-  fetch("/upload_image", {
-    method: "POST",
-    body: formData
-  }).then(res => res.json()).then(data => {
-    if (data.url) {
-      const cursor = easyMDE.codemirror.getCursor();
-      easyMDE.codemirror.replaceRange(`\n![](${data.url})\n`, cursor);
-      // 画像リストもリロード
-      window.location.reload();
-    } else {
-      alert("画像アップロードに失敗しました");
-    }
-  });
+// ---- プレビュー・目次・ピン・進捗 ----
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+const PIN_PATTERN = /^\s*(?:[-*]\s+)?(?:::pin::|\[!重要\])\s*/;
 
+function renderAll() {
+  const md = easyMDE.value();
+  const preview = document.getElementById('memo-preview');
+  preview.innerHTML = marked.parse(md.replace(/^(\s*(?:[-*]\s+)?)(?:::pin::|\[!重要\])\s*/gm, '$1📌 '));
 
-// デモ実装用
-// --- 上記JSをそのままコピペ ---
-// シンプルなmarkdownパーサ利用
-function parseMarkdown(md) {
-  return md.replace(/^# (.*)$/gm, '<h2>$1</h2>')
-           .replace(/^## (.*)$/gm, '<h3>$1</h3>')
-           .replace(/- \[ \] (.*)$/gm, '<input type="checkbox" disabled> $1')
-           .replace(/- \[x\] (.*)$/gim, '<input type="checkbox" checked disabled> $1')
-           .replace(/\n/g, '<br>');
-}
-function generateTOC(md) {
   let toc = "";
-  const lines = md.split('\n');
-  lines.forEach(l => {
-    if(l.startsWith('# ')) toc += `<div><a href="#">${l.replace('# ', '')}</a></div>`;
-    if(l.startsWith('## ')) toc += `<div style="margin-left:1em"><a href="#">${l.replace('## ', '')}</a></div>`;
+  preview.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h, idx) => {
+    h.id = "toc-heading-" + idx;
+    const indent = (parseInt(h.tagName.slice(1)) - 1) * 20;
+    toc += `<div style="margin-left:${indent}px;"><a href="#${h.id}" class="toc-link">${escapeHtml(h.innerText)}</a></div>`;
   });
-  $('#memo-toc').html(toc ? "<b>目次</b> " + toc : "");
-}
-function extractPinned(md) {
-  const lines = md.split('\n');
-  let pins = lines.filter(l => l.startsWith('::pin::') || l.startsWith('[!重要]'));
-  $('#memo-pinned').html(pins.length ? "🟨 <b>ピン留め:</b> <br>" + pins.join('<br>') : "");
-}
-function showSummary(md) {
-  let summary = "";
-  const lines = md.split('\n');
-  let curr = '';
-  lines.forEach(l => {
-    if(l.startsWith('# ') || l.startsWith('## ')) {
-      curr = "<b>" + l.replace(/^#+ /, '') + "</b><br>";
-    } else if(curr && l.trim()) {
-      summary += curr + l + "<br>";
-      curr = '';
-    }
-  });
-  $('#memo-summary').html(summary).toggle();
-}
-function showProgress(md) {
-  const all = (md.match(/- \[ \]/g) || []).length + (md.match(/- \[x\]/gi) || []).length;
-  const done = (md.match(/- \[x\]/gi) || []).length;
-  if(all) {
-    const percent = Math.round((done/all)*100);
-    $('#memo-progress').html(`<div>進捗: ${done}/${all} (${percent}%) <div style="background:#eee;width:100%;height:8px;"><div style="background:#4caf50;width:${percent}%;height:8px;"></div></div></div>`);
+  $('#memo-toc').html(toc || '<span class="text-muted small">（見出しなし）</span>');
+
+  const pins = md.split('\n').filter(l => PIN_PATTERN.test(l)).map(l => l.replace(PIN_PATTERN, ''));
+  $('#memo-pinned').html(pins.map(p => `<div class="pin-line">📌 ${escapeHtml(p)}</div>`).join(''));
+
+  const done = (md.match(/^\s*[-*] \[x\]/gim) || []).length;
+  const all = done + (md.match(/^\s*[-*] \[ \]/gm) || []).length;
+  if (all) {
+    const percent = Math.round((done / all) * 100);
+    $('#memo-progress').html(`<div>ToDo: ${done}/${all} (${percent}%)<div style="background:#eee;width:100%;height:8px;"><div style="background:#4caf50;width:${percent}%;height:8px;"></div></div></div>`);
   } else {
     $('#memo-progress').empty();
   }
+  applySearch(false);
 }
-function summarizeMemo(md) {
-  // 例: 1. 最初のh1/h2、2.なければ先頭3行
-  const lines = md.split('\n');
-  const headings = lines.filter(line => line.match(/^#{1,2} /));
-  if (headings.length > 0) {
-    return headings.join('<br>');
-  } else {
-    return lines.slice(0,3).join('<br>');
-  }
-}
-$('#summary-btn').on('click', function(){
-  const memoValue = easyMDE.value();
-  const summary = summarizeMemo(memoValue);
-  $('#summary-area').html(summary);
-});
-$(function(){
-  // 初回ロード
-  const memoValue = easyMDE.value();
-  const summary = summarizeMemo(memoValue);
-  $('#summary-area').html(summary);
-});
 
-
-
-$('#template-select').on('change', function(){
-  let val = $(this).val();
-  if(val == "meeting") $('#memo-editor').val((i,v) => v + "\n# 会議メモ\n- 目的:\n- 議事:\n- 決定事項:\n");
-  if(val == "review") $('#memo-editor').val((i,v) => v + "\n# ふりかえり\n- 良かった点:\n- 改善点:\n- 次に活かすこと:\n");
-  $(this).val("");
-  $('#memo-editor').trigger('input');
-});
-$('#summary-toggle').on('click', function(){
-  showSummary($('#memo-editor').val());
-});
-$('#memo-editor').on('keydown', function(e){
-  if(e.ctrlKey && e.key === 'd') {
-    e.preventDefault();
-    const now = new Date();
-    const dt = now.toLocaleString();
-    let sel = this.selectionStart;
-    let text = this.value;
-    this.value = text.slice(0, sel) + dt + text.slice(sel);
-    this.selectionStart = this.selectionEnd = sel + dt.length;
-    $(this).trigger('input');
-  }
-});
-$('#memo-search').on('input', function(){
-  let q = $(this).val();
-  let md = $('#memo-editor').val();
-  if(!q) {
-    $('#memo-preview').html(parseMarkdown(md));
+// ---- メモ内検索: 文字の部分だけを見て印を付ける（タグは壊さない） ----
+let searchIndex = -1;
+function applySearch(resetPosition) {
+  const preview = document.getElementById('memo-preview');
+  preview.querySelectorAll('mark.memo-hit').forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+  preview.normalize();
+  const keyword = $('#memo-search').val().trim();
+  if (!keyword) {
+    $('#memo-search-count').text('');
+    searchIndex = -1;
     return;
   }
-  let re = new RegExp(q, 'gi');
-  let html = parseMarkdown(md).replace(re, m => `<mark>${m}</mark>`);
-  $('#memo-preview').html(html);
-});
-$('#memo-editor').on('input', function(){
-  const md = $(this).val();
-  $('#memo-preview').html(parseMarkdown(md));
-  generateTOC(md);
-  extractPinned(md);
-  showProgress(md);
-});
-$('#memo-editor').trigger('input');
-
-function highlightKeywordInPreview(keyword) {
-  // メモのmarkdownレンダリング済みHTML
-  const previewEl = document.getElementById("memo-preview"); // プレビュー表示エリアのID
-  if (!previewEl) return;
-
-  // 検索前に既存ハイライト解除
-  previewEl.innerHTML = previewEl.innerHTML.replace(/<mark>(.*?)<\/mark>/g, '$1');
-
-  if (!keyword) return;
-
-  // シンプルな全文一致（大文字小文字無視）、複数箇所
-  const regex = new RegExp('(' + keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-  previewEl.innerHTML = previewEl.innerHTML.replace(regex, '<mark>$1</mark>');
+  const lower = keyword.toLowerCase();
+  const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const lowerText = text.toLowerCase();
+    let pos = lowerText.indexOf(lower);
+    if (pos === -1) continue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    while (pos !== -1) {
+      frag.appendChild(document.createTextNode(text.slice(last, pos)));
+      const mark = document.createElement('mark');
+      mark.className = 'memo-hit';
+      mark.textContent = text.slice(pos, pos + keyword.length);
+      frag.appendChild(mark);
+      last = pos + keyword.length;
+      pos = lowerText.indexOf(lower, last);
+    }
+    frag.appendChild(document.createTextNode(text.slice(last)));
+    node.replaceWith(frag);
+  }
+  const hits = preview.querySelectorAll('mark.memo-hit');
+  if (resetPosition || searchIndex >= hits.length) searchIndex = hits.length ? 0 : -1;
+  showCurrentHit(resetPosition);
 }
-
-$("#search-btn").on('click', function(){
-  const keyword = $("#memo-search").val();
-  highlightKeywordInPreview(keyword);
-});
-// エンターキー対応
-$("#memo-search").on('keypress', function(e){
-  if(e.which == 13) $("#search-btn").click();
-});
-
-// 該当箇所へスクロール（最初のハイライトのみ）
-function scrollToFirstMark() {
-  const mark = document.querySelector('#memo-preview mark');
-  if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
+function showCurrentHit(scroll) {
+  const hits = document.querySelectorAll('#memo-preview mark.memo-hit');
+  hits.forEach(m => m.classList.remove('current'));
+  if (!hits.length) {
+    $('#memo-search-count').text('0件');
+    return;
+  }
+  if (searchIndex < 0) searchIndex = 0;
+  hits[searchIndex].classList.add('current');
+  $('#memo-search-count').text(`${searchIndex + 1}/${hits.length}件`);
+  if (scroll) hits[searchIndex].scrollIntoView({ behavior: "smooth", block: "center" });
 }
-$("#search-btn").on('click', function(){
-  const keyword = $("#memo-search").val();
-  highlightKeywordInPreview(keyword);
-  setTimeout(scrollToFirstMark, 200);
-});
-
-
-function assignHeadingIdsInPreview() {
-  const previewEl = document.getElementById("memo-preview");
-  if (!previewEl) return;
-  let headings = previewEl.querySelectorAll('h1, h2, h3, h4, h5, h6');
-  headings.forEach((h, idx) => {
-    if (!h.id) h.id = "toc-heading-" + idx;
-  });
-}
-
-function generateTOC() {
-  const previewEl = document.getElementById("memo-preview");
-  if (!previewEl) return;
-  let headings = previewEl.querySelectorAll('h1, h2, h3, h4, h5, h6');
-  let tocHtml = "";
-  headings.forEach((h, idx) => {
-    let tag = h.tagName.toLowerCase();
-    let text = h.innerText;
-    let id = h.id;
-    let indent = (parseInt(tag.replace('h', '')) - 1) * 20;
-    tocHtml += `<div style="margin-left:${indent}px;">
-      <a href="#${id}" class="toc-link">${text}</a>
-    </div>`;
-  });
-  document.getElementById("memo-toc").innerHTML = tocHtml;
-}
-
-// クリックで該当見出しへスムーズスクロール
-$(document).on('click', '.toc-link', function(e){
+$('#memo-search').on('input', () => applySearch(true));
+$('#memo-search').on('keydown', function(e) {
+  if (e.key !== 'Enter') return;
   e.preventDefault();
-  let target = $(this).attr('href');
-  let $target = $(target);
-  if ($target.length) {
-    $('html, body').animate({scrollTop: $target.offset().top - 60}, 400);
+  const total = document.querySelectorAll('#memo-preview mark.memo-hit').length;
+  if (!total) return;
+  searchIndex = (searchIndex + (e.shiftKey ? -1 : 1) + total) % total;
+  showCurrentHit(true);
+});
+
+$(document).on('click', '.toc-link', function(e) {
+  e.preventDefault();
+  const target = document.querySelector($(this).attr('href'));
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+// ---- 保存 ----
+let savedValue = easyMDE.value();
+function saveMemo() {
+  const value = easyMDE.value();
+  $.post('', { memo: value }, function() {
+    savedValue = value;
+    $('#save-status').text('保存しました ' + new Date().toLocaleTimeString());
+  }).fail(() => $('#save-status').text('保存に失敗しました'));
+}
+$('#save-btn').on('click', saveMemo);
+document.addEventListener('keydown', function(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+    e.preventDefault();
+    saveMemo();
   }
 });
-
-function renderPreviewAndTOC(md) {
-  // marked.jsを使ってmarkdownをHTMLに
-  const html = marked.parse(md);
-  document.getElementById('memo-preview').innerHTML = html;
-  // 見出しにidを割り振る
-  assignHeadingIdsInPreview();
-  generateTOC();
-}
-
-$('#memo-editor').on('input', function(){
-  const md = $(this).val();
-  renderPreviewAndTOC(md);
-  extractPinned(md);
-  showProgress(md);
+window.addEventListener('beforeunload', function(e) {
+  if (easyMDE.value() !== savedValue) e.preventDefault();
 });
-$('#memo-editor').trigger('input');
-// 表示切り替え処理
+
+easyMDE.codemirror.on('change', function() {
+  renderAll();
+  $('#save-status').text(easyMDE.value() !== savedValue ? '未保存の変更があります' : '');
+});
+renderAll();
 
 function setMemoMode(isPreviewOnly) {
-  // EasyMDE本体のラッパー
-  const wrapper = easyMDE.codemirror.getWrapperElement();
-  if (isPreviewOnly) {
-    wrapper.style.display = "none";
-    $('#memo-preview').show();
-  } else {
-    wrapper.style.display = "";
-    $('#memo-preview').show(); // 両方表示でもOK
-  }
+  easyMDE.codemirror.getWrapperElement().style.display = isPreviewOnly ? "none" : "";
+  $('.EasyMDEContainer .editor-toolbar, .EasyMDEContainer .editor-statusbar').toggle(!isPreviewOnly);
+  if (!isPreviewOnly) easyMDE.codemirror.refresh();
 }
-
-$(function() {
-  // チェックボックス切り替え
-  $('#previewOnlyToggle').on('change', function() {
-    setMemoMode(this.checked);
-  });
-  // 初期値は「閲覧モード＝チェックON」
-  setMemoMode($('#previewOnlyToggle').prop('checked'));
-});
+$('#previewOnlyToggle').on('change', function() { setMemoMode(this.checked); });
+setMemoMode($('#previewOnlyToggle').prop('checked'));
 </script>
 {% endblock %}
