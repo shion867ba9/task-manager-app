@@ -173,17 +173,22 @@ $('#end-btn').on('click', function() {
     .then(res => res.json()).then(data => $('#end-time').text(data.time));
 });
 
-// ---- 開いていた時間（自動）: 表示中だけ数え、隠れたら区切る ----
+// ---- 開いていた時間（自動）: 表示中だけ数え、隠れたら区切る。合計はサーバの値を正とする ----
+const SESSION_GAP_MS = 120000;
 let sessionId = null;
-let sessionBase = {{ session_total }};
-let sessionOpenedAt = null;
+let sessionTotal = {{ session_total }};  // サーバが最後に返した合計（秒）
+let sessionSyncedAt = null;              // その合計を受け取った時刻
 function formatDuration(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   return h ? `${h}時間${m}分` : `${m}分`;
 }
+function sinceSync() {
+  if (!sessionId || !sessionSyncedAt) return 0;
+  const elapsed = Date.now() - sessionSyncedAt;
+  return elapsed > SESSION_GAP_MS ? 0 : Math.floor(elapsed / 1000);  // 長く途切れた分は足さない
+}
 function renderSessionTotal() {
-  const live = sessionOpenedAt ? Math.floor((Date.now() - sessionOpenedAt) / 1000) : 0;
-  $('#session-total').text(formatDuration(sessionBase + live));
+  $('#session-total').text(formatDuration(sessionTotal + sinceSync()));
 }
 function openSession() {
   if (sessionId !== null) return;
@@ -198,7 +203,7 @@ function openSession() {
         return;
       }
       sessionId = data.session_id;
-      sessionOpenedAt = Date.now();
+      sessionSyncedAt = Date.now();
       $('#session-count').text(parseInt($('#session-count').text()) + 1);
       renderSessionTotal();
     }).catch(() => { sessionId = null; });
@@ -206,14 +211,26 @@ function openSession() {
 function closeSession() {
   if (!sessionId) return;
   navigator.sendBeacon(`/api/session/${sessionId}/close`);
-  sessionBase += Math.floor((Date.now() - sessionOpenedAt) / 1000);
+  sessionTotal += sinceSync();
   sessionId = null;
-  sessionOpenedAt = null;
+  sessionSyncedAt = null;
+}
+function beatSession() {
+  if (!sessionId || document.hidden) return;
+  fetch(`/api/session/${sessionId}/beat`, { method: 'POST' })
+    .then(res => res.json()).then(data => {
+      if (!sessionId) return;
+      sessionId = data.session_id;  // 長く途切れたあとは、サーバが新しい区間に切り替える
+      sessionTotal = data.total_seconds;
+      sessionSyncedAt = Date.now();
+      $('#session-count').text(data.session_count);
+      renderSessionTotal();
+    }).catch(() => {});
 }
 document.addEventListener('visibilitychange', () => document.hidden ? closeSession() : openSession());
 window.addEventListener('pagehide', closeSession);
 setInterval(function() {
-  if (sessionId && !document.hidden) fetch(`/api/session/${sessionId}/beat`, { method: 'POST' });
+  beatSession();
   renderSessionTotal();
 }, 30000);
 renderSessionTotal();
