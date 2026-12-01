@@ -5,3 +5,4 @@ Flask_WTF
 WTForms
 pandas
 openpyxl
+python-dateutil

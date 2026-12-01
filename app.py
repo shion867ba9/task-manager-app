@@ -9,7 +9,8 @@ import glob
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-db_path = os.path.join(BASE_DIR, "db", "app.db")
+db_path = os.path.abspath(os.environ.get("TASKAPP_DB") or os.path.join(BASE_DIR, "db", "app.db"))
+os.makedirs(os.path.dirname(db_path), exist_ok=True)
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
 # app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:////home/shion867ba9/project/taskmanaging_app/main/db/app.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -149,7 +150,7 @@ def api_tasks():
     events = []
     for t in tasks:
         # 1つでも該当作業実績があれば1つだけ取得
-        worklog = TaskWorkLog.query.filter_by(task_id=t.id).first()
+        worklog = latest_worklog(t.id)
         pj = Project.query.get(t.project_id) if t.project_id else None
         color = pj.color if pj and pj.color else "#d3d3d3"
         if t.is_completed:
@@ -160,7 +161,7 @@ def api_tasks():
             'start': t.scheduled_start.isoformat() if t.scheduled_start else None,
             'end': t.scheduled_end.isoformat() if t.scheduled_end else None,
             'color': color,
-            'is_completed': bool(worklogs),  # 作業実績が1つでもあればTrue
+            'is_completed': worklog is not None,  # 作業実績が1つでもあればTrue
             'worklog_id': worklog.id if worklog else None,
         })
     return jsonify(events)
@@ -213,7 +214,7 @@ def fix_project_colors():
     projects = Project.query.all()
     for idx, pj in enumerate(projects):
         if not pj.color:
-            pj.color = list(PROJECT_COLORS.values())[idx % len(PROJECT_COLORS)]
+            pj.color = PROJECT_COLORS[idx % len(PROJECT_COLORS)]
     db.session.commit()
     return "Project colors fixed"
 
@@ -394,7 +395,9 @@ def create_task():
             update_theme_progress(t.theme_id)
         if t.project_id:
             update_project_progress(t.project_id)
-            return redirect(url_for('calendar_view'))
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({"result": "success", "id": t.id})
+        return redirect(url_for('calendar_view'))
     # GET時
     return render_template(
         'task_form.html',
@@ -447,8 +450,8 @@ def edit_task(task_id):
 @app.route('/api/task/<int:task_id>')
 def get_task(task_id):
     task = Task.query.get_or_404(task_id)
-    worklogs = sorted(task.worklogs, key=lambda w: w.start_at or datetime.min)
-    latest_worklog_id = worklogs[-1].id if worklogs else None
+    latest = latest_worklog(task.id)
+    latest_worklog_id = latest.id if latest else None
     return jsonify({
         "id": task.id,
         "title": task.title,
@@ -524,7 +527,6 @@ def update_task(task_id):
 
     task.project_id = request.form.get('project_id', task.project_id) or None
     task.theme_id = request.form.get('theme_id', task.theme_id) or None
-    task.created_at = request.form.get('created_at')
 
     # 受け取った値で上書き
     task.title = request.form.get('title', task.title)
@@ -545,9 +547,6 @@ def update_task(task_id):
     # task.is_completed = 'is_completed' in request.form
     # task.is_completed = request.form.get('is_completed', task.is_completed)
 
-    task.worklogs = request.form.get('worklogs', task.worklogs)
-    task.parent_task_id = request.form.get('parent_task_id', task.parent_task_id)
-    task.subtasks = request.form.get('subtasks', task.subtasks)
 
     db.session.commit()
     after = json.dumps(task_to_dict(task))
@@ -579,7 +578,8 @@ def update_task_status(task_id):
 @app.route('/api/task/delete/<int:task_id>', methods=['POST'])
 def delete_task(task_id):
     task = Task.query.get_or_404(task_id)
-    before = json.dumps({c.name: getattr(task, c.name) for c in task.__table__.columns})
+    before = json.dumps({c.name: getattr(task, c.name) for c in task.__table__.columns}, default=str)
+    theme_id, project_id = task.theme_id, task.project_id
     log = UndoRedoLog(
         action_type='delete',
         target_table='Task',
@@ -590,12 +590,11 @@ def delete_task(task_id):
     db.session.add(log)
     db.session.delete(task)
     db.session.commit()
-    
-    # 進捗自動計算
-    if task.theme_id:
-        update_theme_progress(task.theme_id)
-    if task.project_id:
-        update_project_progress(task.project_id)
+
+    if theme_id:
+        update_theme_progress(theme_id)
+    if project_id:
+        update_project_progress(project_id)
     return jsonify({"result": "deleted"})
 
 
@@ -653,6 +652,9 @@ def split_task(task_id):
     )
     db.session.add(task_a)
     db.session.add(task_b)
+    # 実績は時刻で振り分け、時刻が無ければ前半に付ける
+    for wl in list(task.worklogs):
+        wl.task = task_b if wl.start_at and wl.start_at >= split_time else task_a
     db.session.delete(task)
     db.session.commit()
     return jsonify({'result': 'success'})
@@ -728,7 +730,6 @@ def merge_tasks():
         status=status,
         project_id=project_id,
         theme_id=theme_id,
-        is_completed=False
     )
     db.session.add(merge_task)
     db.session.flush()  # ここでmerge_task.idが付与される
@@ -738,8 +739,8 @@ def merge_tasks():
         t = Task.query.get(tid)
         if not t:
             continue
-        for wl in getattr(t, "worklogs", []):
-            wl.task_id = merge_task.id
+        for wl in list(t.worklogs):
+            wl.task = merge_task
         db.session.delete(t)
 
     db.session.commit()
@@ -748,60 +749,53 @@ def merge_tasks():
 
 @app.route('/worklog/new', methods=['GET', 'POST'])
 def new_worklog():
-    projects = Project.query.all()
-    themes = Theme.query.all()
     tasks = Task.query.order_by(Task.scheduled_start).all()
 
     if request.method == 'GET':
-        task_id = request.args.get('task_id')
-        # 既に作業実績があればリダイレクト
-        if task_id:
-            exist = TaskWorkLog.query.filter_by(task_id=task_id).first()
+        task_id = request.args.get('task_id', type=int)
+        selected_task = db.session.get(Task, task_id) if task_id else None
+        if selected_task:
+            # 既に作業実績があれば、新しく作らず最新のものを開く
+            exist = latest_worklog(selected_task.id)
             if exist:
                 return redirect(url_for('worklog_page', worklog_id=exist.id))
 
-        log = TaskWorkLog()
-        db.session.add(log)
-        db.session.commit()
-
-        selected_task = None
-        selected_start = None
-        # selected_project = None
-        # selected_theme = None
-
-        if task_id:
-            selected_task = Task.query.get(int(task_id))
-            selected_start = selected_task.scheduled_start.strftime('%Y-%m-%dT%H:%M') if selected_task and selected_task.scheduled_start else None
-        # log = TaskWorkLog()
-            if selected_task:
-                log.task_id = selected_task.id
-                log.project_id = selected_task.project_id
-                log.theme_id = selected_task.theme_id
-                # selected_project = Project.query.get(selected_task.project_id) if selected_task.project_id else None
-                # selected_theme = Theme.query.get(selected_task.theme_id) if selected_task.theme_id else None
-        # db.session.add(log)
-        db.session.commit()
+        selected_start = request.args.get('start_at') or None
+        if not selected_start and selected_task and selected_task.scheduled_start:
+            selected_start = selected_task.scheduled_start.strftime('%Y-%m-%dT%H:%M')
+        # 開いただけでは行を作らない。保存（POST）で初めて作る
         return render_template(
             'worklog_form.html',
-            worklog=log,
+            worklog=None,
             tasks=tasks,
             selected_task=selected_task,
-            project=projects,
-            theme=themes,
-            selected_start=selected_start
+            selected_start=selected_start or ''
         )
-    else:
-        log_id = request.form.get('log_id')
-        log = TaskWorkLog.query.get(log_id)
-        log.task_id = request.form.get('task_id') or None
-        log.project_id = request.form.get('project_id') or None
-        log.theme_id = request.form.get('theme_id') or None
-        log.start_at = request.form.get('start_at')
-        log.end_at = request.form.get('end_at') or None
-        log.status = request.form.get('status')
-        log.memo = request.form.get('memo', '')
-        db.session.commit()
-        return redirect(url_for('worklogs'))  # 作業実績一覧などに遷移
+
+    log_id = request.form.get('log_id')
+    log = db.session.get(TaskWorkLog, int(log_id)) if log_id else None
+    if log is None:
+        log = TaskWorkLog()
+        db.session.add(log)
+    task = db.session.get(Task, int(request.form['task_id'])) if request.form.get('task_id') else None
+    log.task_id = task.id if task else None
+    log.project_id = task.project_id if task else None
+    log.theme_id = task.theme_id if task else None
+    start_at = request.form.get('start_at')
+    end_at = request.form.get('end_at')
+    log.start_at = datetime.fromisoformat(start_at) if start_at else None
+    log.end_at = datetime.fromisoformat(end_at) if end_at else None
+    log.status = request.form.get('status')
+    log.memo = request.form.get('memo', '')
+    db.session.commit()
+    return redirect(url_for('worklog_page', worklog_id=log.id))
+
+
+def latest_worklog(task_id):
+    logs = TaskWorkLog.query.filter_by(task_id=task_id).all()
+    if not logs:
+        return None
+    return max(logs, key=lambda w: (w.start_at or datetime.min, w.id))
 
 from datetime import datetime
 @app.route('/api/worklog/set_start/<int:log_id>', methods=['POST'])
@@ -828,7 +822,7 @@ def edit_worklog(worklog_id):
     worklog = TaskWorkLog.query.get_or_404(worklog_id)
     tasks = Task.query.order_by(Task.scheduled_start).all()
     if request.method == 'POST':
-        worklog.task_id = request.form.get('task_id')
+        worklog.task_id = request.form.get('task_id') or None
         worklog.start_at = datetime.strptime(request.form['start_at'], '%Y-%m-%dT%H:%M')
         end_at = request.form.get('end_at')
         worklog.end_at = datetime.strptime(end_at, '%Y-%m-%dT%H:%M') if end_at else None
@@ -868,7 +862,8 @@ def worklogs():
 @app.route('/gantt')
 def gantt_chart():
     projects = Project.query.order_by(Project.name).all()
-    return render_template('gantt.html', projects=projects)
+    themes = Theme.query.order_by(Theme.name).all()
+    return render_template('gantt.html', projects=projects, themes=themes)
 
 @app.route('/api/gantt')
 def gantt_data():
