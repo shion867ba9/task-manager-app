@@ -9,7 +9,7 @@ import glob
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-db_path = os.environ.get("TASKAPP_DB") or os.path.join(BASE_DIR, "db", "app.db")
+db_path = os.path.abspath(os.environ.get("TASKAPP_DB") or os.path.join(BASE_DIR, "db", "app.db"))
 os.makedirs(os.path.dirname(db_path), exist_ok=True)
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
 # app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:////home/shion867ba9/project/taskmanaging_app/main/db/app.db'
