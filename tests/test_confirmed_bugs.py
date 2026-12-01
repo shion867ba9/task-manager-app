@@ -105,3 +105,17 @@ def test_split_keeps_worklogs(ctx) -> None:
     second = ctx.Task.query.filter(ctx.Task.title.like("%後半%")).one()
     logs = ctx.TaskWorkLog.query.order_by(ctx.TaskWorkLog.start_at).all()
     assert [w.task_id for w in logs] == [first.id, second.id]
+
+
+def test_relative_db_filename(tmp_path, monkeypatch) -> None:
+    import sys
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TASKAPP_DB", "plain.db")
+    sys.modules.pop("app", None)
+    import app as m
+
+    with m.app.app_context():
+        m.db.create_all()
+    assert (tmp_path / "plain.db").exists()
+    sys.modules.pop("app", None)
