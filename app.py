@@ -123,6 +123,18 @@ class WorkLogFile(db.Model):
     upload_time = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class WorkSession(db.Model):  # 作業ページを開いていた区間（自動記録）
+    id = db.Column(db.Integer, primary_key=True)
+    worklog_id = db.Column(db.Integer, db.ForeignKey('task_work_log.id'), nullable=False)
+    opened_at = db.Column(db.DateTime, nullable=False)
+    last_seen_at = db.Column(db.DateTime, nullable=False)
+    closed_at = db.Column(db.DateTime)
+
+    @property
+    def seconds(self):
+        return max(0, int(((self.closed_at or self.last_seen_at) - self.opened_at).total_seconds()))
+
+
 @app.route('/')
 def index():
     return redirect(url_for('calendar_view'))
@@ -816,6 +828,37 @@ def api_set_worklog_end(log_id):
 
 
 
+@app.route('/api/worklog/<int:log_id>/session/open', methods=['POST'])
+def api_session_open(log_id):
+    log = TaskWorkLog.query.get_or_404(log_id)
+    now = datetime.now().replace(microsecond=0)
+    session = WorkSession(worklog_id=log.id, opened_at=now, last_seen_at=now)
+    db.session.add(session)
+    # 開始時刻が空なら、開いた時刻を開始として残す
+    if log.start_at is None:
+        log.start_at = now
+    db.session.commit()
+    return jsonify({'session_id': session.id, 'start_at': log.start_at.strftime('%Y-%m-%d %H:%M:%S')})
+
+
+@app.route('/api/session/<int:session_id>/<action>', methods=['POST'])
+def api_session_update(session_id, action):
+    if action not in ('beat', 'close'):
+        return jsonify({'result': 'unknown action'}), 404
+    session = WorkSession.query.get_or_404(session_id)
+    now = datetime.now().replace(microsecond=0)
+    if session.closed_at is None:
+        session.last_seen_at = now
+        if action == 'close':
+            session.closed_at = now
+        db.session.commit()
+    return jsonify({'result': 'ok', 'total_seconds': session_seconds(session.worklog_id)})
+
+
+def session_seconds(worklog_id):
+    return sum(ws.seconds for ws in WorkSession.query.filter_by(worklog_id=worklog_id).all())
+
+
 # 作業実績編集
 @app.route('/worklog/edit/<int:worklog_id>', methods=['GET', 'POST'])
 def edit_worklog(worklog_id):
@@ -836,6 +879,7 @@ def edit_worklog(worklog_id):
 @app.route('/worklog/delete/<int:worklog_id>', methods=['POST'])
 def delete_worklog(worklog_id):
     worklog = TaskWorkLog.query.get_or_404(worklog_id)
+    WorkSession.query.filter_by(worklog_id=worklog.id).delete()
     db.session.delete(worklog)
     db.session.commit()
     return redirect(url_for('worklogs'))
@@ -1113,6 +1157,8 @@ def worklog_page(worklog_id):
         selected_task=selected_task,
         project=selected_project,
         theme=selected_theme,
+        session_count=WorkSession.query.filter_by(worklog_id=log.id).count(),
+        session_total=session_seconds(log.id),
     )
 
 @app.route("/upload_image", methods=["POST"])

@@ -6,7 +6,8 @@
   <!-- テーブル上部などに追加 -->
 <div class="mb-2 d-flex align-items-center">
   <label class="mr-2">開始日: <input type="text" id="min-date-global" class="form-control d-inline-block" style="width: 140px;" placeholder="開始日"></label>
-  <label class="ml-3 mr-2">終了日: <input type="text" id="max-date-global" class="form-control d-inline-block" style="width: 140px;" placeholder="終了日"></label>
+  <label class="ms-3 me-2">終了日: <input type="text" id="max-date-global" class="form-control d-inline-block" style="width: 140px;" placeholder="終了日"></label>
+  <label class="ms-3"><input type="checkbox" id="pinned-only"> ピン止めのみ</label>
 </div>
 
 <div class="table-responsive">
@@ -16,7 +17,7 @@
       <tr>
         <th style="min-width:60px;">id</th>
         <th style="min-width:120px;">プロジェクト</th> <!-- 追加 -->
-        <th style="min-width:100px;">作成日</th>        <!-- 追加 -->
+        <th style="min-width:100px;">作業日</th>
         <!-- <th>作業日</th> -->
         <th style="min-width:80px;">開始</th>
         <th style="min-width:80px;">終了</th>
@@ -30,34 +31,26 @@
         <th style="min-width:60px;">操作</th>
       </tr>
 
-      <!-- フィルタ入力行 -->
+      <!-- フィルタ入力行（data-col = 検索する列の番号。メモは非表示の全文列を見る） -->
       <tr>
         <th></th>
-        <th><input type="text" class="form-control form-control-sm" placeholder="プロジェクト"></th>
+        <th><input type="text" data-col="1" class="form-control form-control-sm" placeholder="プロジェクト"></th>
+        <th></th>
+        <th></th>
+        <th></th>
+        <th></th>
+        <th><input type="text" data-col="6" class="form-control form-control-sm" placeholder="タスク"></th>
         <th>
-          <input type="text" id="created-min-date" class="form-control form-control-sm" placeholder="作成日from">
-          <input type="text" id="created-max-date" class="form-control form-control-sm" placeholder="to">
-        </th>
-        <!-- <th>
-          <input type="text" id="min-date-global" class="form-control form-control-sm" placeholder="開始日">
-          <input type="text" id="max-date-global" class="form-control form-control-sm" placeholder="終了日"> -->
-        </th>
-        <th></th>
-        <th></th>
-        <th></th>
-        <th><input type="text" class="form-control form-control-sm" placeholder="タスク"></th>
-        <th>
-          <select class="form-control form-control-sm">
+          <select data-col="7" class="form-control form-control-sm">
             <option value="">全て</option>
             <option value="実績">実績</option>
             <option value="割込み">割込み</option>
             <option value="MTG">MTG</option>
             <option value="フリーログ">フリーログ</option>
-            <!-- ...他の状態... -->
           </select>
         </th>
         <th></th>
-        <th><input type="text" class="form-control form-control-sm" placeholder="メモ"></th>
+        <th><input type="text" data-col="10" class="form-control form-control-sm" placeholder="メモ（全文）"></th>
         <th style="display:none;"></th>
         <th></th>
       </tr>
@@ -76,7 +69,7 @@
           {% endif %}
         </td>
         <!-- 作成日（作業実績のcreated_at/もしくは開始日） -->
-        <td>{{ log.created_at.strftime('%Y-%m-%d') if log.created_at else (log.start_at.strftime('%Y-%m-%d') if log.start_at else '') }}</td>
+        <td>{{ log.start_at.strftime('%Y-%m-%d') if log.start_at else '' }}</td>
         <!-- <td>{{ log.start_at.strftime("%Y-%m-%d") if log.start_at else "" }}</td> -->
         <td>{{ log.start_at.strftime("%H:%M") if log.start_at else "" }}</td>
         <td>{{ log.end_at.strftime("%H:%M") if log.end_at else "" }}</td>
@@ -88,7 +81,7 @@
           {% endif %}
         </td>
         <td>
-          {{ task_map[log.task_id].title if log.task_id in task_map else "(タスクなし)" }}
+          <a href="{{ url_for('worklog_page', worklog_id=log.id) }}">{{ task_map[log.task_id].title if log.task_id in task_map else "(タスクなし)" }}</a>
         </td>
         <td>{{ log.status }}</td>
         <td>
@@ -149,78 +142,49 @@
 
 <script>
 $(document).ready(function() {
+  // 日付の範囲とピン止めの絞り込み（この表だけに効かせる）
+  $.fn.dataTable.ext.search.push(function(settings, data) {
+    if (settings.nTable.id !== 'worklog-table') return true;
+    var min = $('#min-date-global').val();
+    var max = $('#max-date-global').val();
+    var date = data[2] || "";
+    if (min && date < min) return false;
+    if (max && date > max) return false;
+    if ($('#pinned-only').prop('checked') && (data[8] || '').indexOf('★') === -1) return false;
+    return true;
+  });
+
   var table = $('#worklog-table').DataTable({
     orderCellsTop: true,
-    fixedHeader: true,
     pageLength: 25,
     autoWidth: false,
-    order: [[1, "desc"]],
+    order: [[2, "desc"], [3, "desc"]],
     columnDefs: [
-      { "targets": [10], "visible": false }
+      { targets: [10], visible: false },
+      { targets: [8, 11], orderable: false }
     ],
     language: {
-      url: "https://cdn.datatables.net/plug-ins/1.13.6/i18n/ja.json"
+      search: "全体検索:",
+      lengthMenu: "_MENU_ 件表示",
+      info: "_TOTAL_ 件中 _START_〜_END_ 件",
+      infoEmpty: "0 件",
+      infoFiltered: "（全 _MAX_ 件から絞り込み）",
+      zeroRecords: "一致する実績がありません",
+      paginate: { first: "先頭", last: "最終", next: "次", previous: "前" }
     }
   });
 
-  $('#worklog-table thead tr:eq(1) th').each(function(i) {
-    $('input,select', this).on('keyup change', function () {
-      table.column(i).search(this.value).draw();
-    });
+  // 列ごとの絞り込み: 入力そのままの文字を部分一致で探す（空白区切りや記号を特別扱いしない）
+  $('#worklog-table thead').on('input change', '[data-col]', function() {
+    var value = $.fn.dataTable.util.escapeRegex(this.value);
+    table.column($(this).data('col')).search(value, true, false, true).draw();
   });
 
-
-  // 作業日フィルタ（カラム[1]）
   flatpickr("#min-date-global", { dateFormat: "Y-m-d" });
   flatpickr("#max-date-global", { dateFormat: "Y-m-d" });
-
-  // 作成日フィルタ（カラム[7] ※インデックスは調整）
-  flatpickr("#created-min-date", { dateFormat: "Y-m-d" });
-  flatpickr("#created-max-date", { dateFormat: "Y-m-d" });
-  // グローバル検索で全文検索できるように設定済み（非表示カラムも対象）
-  // 例: memo全文やタスク名などで検索可
-  // DataTablesカスタム検索
-  $.fn.dataTable.ext.search.push(
-    function(settings, data, dataIndex) {
-      // 作業日（カラム[1]）
-      var min = $('#min-date-global').val();
-      var max = $('#max-date-global').val();
-      var date = data[2] || "";
-      if (min && date < min) return false;
-      if (max && date > max) return false;
-      // 作成日（カラム[7]）
-      var cmin = $('#created-min-date').val();
-      var cmax = $('#created-max-date').val();
-      var created = data[7] || "";
-      if (cmin && created < cmin) return false;
-      if (cmax && created > cmax) return false;
-      return true;
-    }
-  );
-
-  $('#min-date-global, #max-date-global, #created-min-date, #created-max-date').on('change', function() {
+  $('#min-date-global, #max-date-global, #pinned-only').on('change', function() {
     table.draw();
   });
-
-// // Bootstrap 5のtooltip初期化
-  var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-  tooltipTriggerList.map(function (tooltipTriggerEl) {
-    return new bootstrap.Tooltip(tooltipTriggerEl);
-  });
 });
-
-// const pinnedFilter = document.getElementById('pinned-filter');
-// if (pinnedFilter) {
-//   pinnedFilter.addEventListener('change', function(){
-//     const showPinned = this.checked;
-//     document.querySelectorAll('#worklog-table tbody tr').forEach(tr=>{
-//       if(showPinned && tr.dataset.pinned !== "1"){
-//         tr.style.display = "none";
-//       }else{
-//         tr.style.display = "";
-//       }
-//     });
-//   });
-// }
 </script>
 {% endblock %}
