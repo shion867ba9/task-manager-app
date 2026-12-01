@@ -65,7 +65,7 @@
           {% set pj = project_map[pj_id] if pj_id in project_map else None %}
           {% if pj %}
             <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:{{pj.color or '#bbb'}};margin-right:6px;border:1px solid #888;vertical-align:middle;"></span>
-            {{ pj.name }}
+            {{ pj.display_name }}
           {% endif %}
         </td>
         <!-- 作成日（作業実績のcreated_at/もしくは開始日） -->

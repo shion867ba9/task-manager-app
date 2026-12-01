@@ -57,8 +57,8 @@
     var taskProjectMap = {
         {% for t in tasks %}
             "{{ t.id }}": {
-                project: "{{ t.project.name if t.project else '' }}",
-                theme: "{{ t.theme.name if t.theme else '' }}"
+                project: "{{ t.project.display_name if t.project else '' }}",
+                theme: "{{ t.theme.display_name if t.theme else '' }}"
             },
         {% endfor %}
     };

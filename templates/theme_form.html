@@ -3,6 +3,11 @@
 <h2>{% if theme %}テーマ編集{% else %}新規テーマ作成{% endif %}</h2>
 <form method="post">
   <div class="form-group">
+    <label>番号（提案: {{ suggested_code }}。書き換え可、空欄なら番号なし）</label>
+    <input type="text" name="code" class="form-control" style="max-width:12em;" maxlength="20"
+           value="{{ theme.code or '' if theme else suggested_code }}" placeholder="{{ suggested_code }}">
+  </div>
+  <div class="form-group">
     <label>名称</label>
     <input type="text" name="name" class="form-control" required value="{{ theme.name if theme else '' }}">
   </div>
@@ -27,7 +32,7 @@
     <select name="project_id" class="form-control">
       <option value="">-- 未指定 --</option>
       {% for pj in projects %}
-        <option value="{{ pj.id }}" {% if theme and theme.project_id == pj.id %}selected{% endif %}>{{ pj.name }}</option>
+        <option value="{{ pj.id }}" {% if theme and theme.project_id == pj.id %}selected{% endif %}>{{ pj.display_name }}</option>
       {% endfor %}
     </select>
   </div>

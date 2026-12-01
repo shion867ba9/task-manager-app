@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block content %}
-<h2>プロジェクト詳細: {{ project.name }}</h2>
+<h2>プロジェクト詳細: {{ project.display_name }}</h2>
 <p>概要: {{ project.description }}</p>
 <div class="mb-3">
   <!-- <label>進捗：</label> -->
@@ -25,7 +25,7 @@
     {% for th in themes %}
     <tr>
       <td>{{ th.id }}</td>
-      <td><a href="{{ url_for('theme_detail', theme_id=th.id) }}">{{ th.name }}</a></td>
+      <td><a href="{{ url_for('theme_detail', theme_id=th.id) }}">{{ th.display_name }}</a></td>
       <td>{{ th.progress }}%</td>
       <td>
         <a href="{{ url_for('edit_theme', theme_id=th.id) }}" class="btn btn-info btn-sm">編集</a>

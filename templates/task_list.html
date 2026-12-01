@@ -56,11 +56,11 @@
             border: 1px solid #888;
             vertical-align: middle;
           "></span>
-          {{ task.project.name }}
+          {{ task.project.display_name }}
         {% endif %}
       </td>
 
-      <td>{{ task.theme.name if task.theme_id and task.theme else '' }}</td>
+      <td>{{ task.theme.display_name if task.theme_id and task.theme else '' }}</td>
       <td>{{ task.scheduled_start }}</td>
       <td>{{ task.scheduled_end }}</td>
       <td>{{ task.status }}</td>

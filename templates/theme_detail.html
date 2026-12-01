@@ -2,11 +2,11 @@
 {% block content %}
 <h2>テーマ詳細</h2>
 <div class="card p-3 mb-3">
-  <h4>{{ theme.name }}</h4>
+  <h4>{{ theme.display_name }}</h4>
   <p>所属プロジェクト: 
     {% if project %}
       <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:{{ project.color if project.color else '#bbb' }};margin-right:6px;vertical-align:middle;border:1px solid #888"></span>
-      {{ project.name }}
+      {{ project.display_name }}
     {% else %}
       未割当
     {% endif %}

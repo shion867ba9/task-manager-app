@@ -4,6 +4,7 @@ from flask_migrate import Migrate
 from dateutil.parser import parse as parse_dt
 from datetime import datetime, timezone, timedelta
 import os
+import re
 import json
 import glob
 
@@ -85,6 +86,11 @@ class Project(db.Model):
     end_date_actual = db.Column(db.Date)
     label = db.Column(db.String(100))
     color = db.Column(db.String(7), default=None)  # HEX "#AABBCC"
+    code = db.Column(db.String(20))  # 番号（P001 など。サジェストするが手入力で上書きできる）
+
+    @property
+    def display_name(self):
+        return f"{self.code} {self.name}" if self.code else (self.name or '')
 
 class Theme(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -101,7 +107,12 @@ class Theme(db.Model):
     duration_actual = db.Column(db.Float)
     status = db.Column(db.String(20), default='未着手')
     label = db.Column(db.String(100))
+    code = db.Column(db.String(20))  # 番号（T001 など）
     project = db.relationship('Project', backref=db.backref('themes', lazy=True))
+
+    @property
+    def display_name(self):
+        return f"{self.code} {self.name}" if self.code else (self.name or '')
 
 
 class UndoRedoLog(db.Model):
@@ -133,6 +144,72 @@ class WorkSession(db.Model):  # 作業ページを開いていた区間（自動
     @property
     def seconds(self):
         return max(0, int(((self.closed_at or self.last_seen_at) - self.opened_at).total_seconds()))
+
+
+CODE_PREFIX = {'project': 'P', 'theme': 'T'}
+CODE_RESERVED = range(900, 1000)  # 900番台は手入力用（P999 など）。次の番号の計算に入れず、提案もしない
+
+
+def next_code(kind):
+    model = Project if kind == 'project' else Theme
+    prefix = CODE_PREFIX[kind]
+    numbers = []
+    for (code,) in db.session.query(model.code).filter(model.code.isnot(None)).all():
+        m = re.fullmatch(rf'{prefix}(\d+)', code.strip(), flags=re.IGNORECASE)
+        if m and int(m.group(1)) not in CODE_RESERVED:
+            numbers.append(int(m.group(1)))
+    candidate = max(numbers, default=0) + 1
+    if candidate in CODE_RESERVED:
+        candidate = CODE_RESERVED.stop  # 899 の次は予約帯を飛ばして 1000
+    return f"{prefix}{candidate:03d}"
+
+
+def form_code(kind, creating):
+    # 欄が送られてこなければ（新規のときだけ）次の番号を付ける。空で送られたら番号なし
+    if 'code' not in request.form:
+        return next_code(kind) if creating else None
+    return request.form['code'].strip() or None
+
+
+def init_db():
+    db.create_all()
+    # 既存の DB に後から足した列を追加する（SQLite は create_all では列が増えない）
+    for table in ('project', 'theme'):
+        columns = [row[1] for row in db.session.execute(db.text(f'PRAGMA table_info({table})'))]
+        if 'code' not in columns:
+            db.session.execute(db.text(f'ALTER TABLE {table} ADD COLUMN code VARCHAR(20)'))
+    db.session.commit()
+
+
+@app.route('/api/next_code')
+def api_next_code():
+    kind = request.args.get('kind')
+    if kind not in CODE_PREFIX:
+        return jsonify({'error': 'kind は project か theme'}), 400
+    return jsonify({'code': next_code(kind)})
+
+
+@app.route('/api/project/quick', methods=['POST'])
+def api_quick_project():
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        return jsonify({'error': '名称が空です'}), 400
+    pj = Project(name=name, code=form_code('project', True), color=assign_project_color())
+    db.session.add(pj)
+    db.session.commit()
+    return jsonify({'id': pj.id, 'display_name': pj.display_name, 'code': pj.code})
+
+
+@app.route('/api/theme/quick', methods=['POST'])
+def api_quick_theme():
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        return jsonify({'error': '名称が空です'}), 400
+    project_id = request.form.get('project_id', type=int)
+    th = Theme(name=name, code=form_code('theme', True), project_id=project_id)
+    db.session.add(th)
+    db.session.commit()
+    return jsonify({'id': th.id, 'display_name': th.display_name, 'code': th.code, 'project_id': th.project_id})
 
 
 @app.route('/')
@@ -214,12 +291,13 @@ def new_project():
             status=status,
             scheduled_start=scheduled_start,
             scheduled_end=scheduled_end,
-            color=color   # ←追加
+            color=color,
+            code=form_code('project', True)
         )
         db.session.add(pj)
         db.session.commit()
         return redirect(url_for('list_projects'))
-    return render_template('project_form.html', project=None)
+    return render_template('project_form.html', project=None, suggested_code=next_code('project'))
 
 @app.route('/admin/fix_project_colors')
 def fix_project_colors():
@@ -235,7 +313,7 @@ def fix_project_colors():
 def create_project():
     name = request.form['name']
     description = request.form.get('description', '')
-    p = Project(name=name, description=description)
+    p = Project(name=name, description=description, code=form_code('project', True), color=assign_project_color())
     db.session.add(p)
     db.session.commit()
     return redirect(url_for('list_projects'))
@@ -255,6 +333,8 @@ def edit_project(project_id):
     pj = Project.query.get_or_404(project_id)
     if request.method == 'POST':
         pj.name = request.form['name']
+        if 'code' in request.form:
+            pj.code = form_code('project', False)
         pj.description = request.form['description']
         pj.progress = int(request.form.get('progress', 0))
         pj.status = request.form['status']
@@ -266,7 +346,7 @@ def edit_project(project_id):
         pj.color = request.form.get('color') or pj.color
         db.session.commit()
         return redirect(url_for('list_projects'))
-    return render_template('project_form.html', project=pj)
+    return render_template('project_form.html', project=pj, suggested_code=next_code('project'))
 
 @app.route('/project/delete/<int:project_id>', methods=['GET', 'POST'])
 def delete_project(project_id):
@@ -295,7 +375,7 @@ def create_theme():
     project_id = request.form.get('project_id')
     description = request.form.get('description', '')
     detail = request.form.get('detail', '')
-    t = Theme(name=name, project_id=project_id, description=description, detail=detail)
+    t = Theme(name=name, project_id=project_id or None, description=description, detail=detail, code=form_code('theme', True))
     db.session.add(t)
     db.session.commit()
     return redirect(url_for('list_themes'))
@@ -322,12 +402,13 @@ def new_theme():
             status=status,
             scheduled_start=scheduled_start,
             scheduled_end=scheduled_end,
-            project_id=project_id
+            project_id=project_id,
+            code=form_code('theme', True)
         )
         db.session.add(th)
         db.session.commit()
         return redirect(url_for('list_themes'))
-    return render_template('theme_form.html', theme=None, projects=projects)
+    return render_template('theme_form.html', theme=None, projects=projects, suggested_code=next_code('theme'))
 
 @app.route('/theme/edit/<int:theme_id>', methods=['GET', 'POST'])
 def edit_theme(theme_id):
@@ -335,6 +416,8 @@ def edit_theme(theme_id):
     projects = Project.query.all()
     if request.method == 'POST':
         th.name = request.form['name']
+        if 'code' in request.form:
+            th.code = form_code('theme', False)
         th.description = request.form['description']
         th.progress = int(request.form.get('progress', 0))
         th.status = request.form['status']
@@ -345,7 +428,7 @@ def edit_theme(theme_id):
         th.project_id = request.form.get('project_id') or None
         db.session.commit()
         return redirect(url_for('list_themes'))
-    return render_template('theme_form.html', theme=th, projects=projects)
+    return render_template('theme_form.html', theme=th, projects=projects, suggested_code=next_code('theme'))
 
 @app.route('/theme/delete/<int:theme_id>')
 def delete_theme(theme_id):
@@ -952,7 +1035,7 @@ def gantt_data():
         for p in projects:
             tasks.append({
                 "id": f"project-{p.id}",
-                "name": f"[PJ] {p.name}",
+                "name": f"[PJ] {p.display_name}",
                 "start": p.scheduled_start.isoformat() if p.scheduled_start else "",
                 "end": p.scheduled_end.isoformat() if p.scheduled_end else "",
                 "progress": p.progress or 0,
@@ -966,7 +1049,7 @@ def gantt_data():
             parent_id = f"project-{t.project_id}" if t.project_id else ""
             tasks.append({
                 "id": f"theme-{t.id}",
-                "name": f"[テーマ] {t.name}",
+                "name": f"[テーマ] {t.display_name}",
                 "start": t.scheduled_start.isoformat() if t.scheduled_start else "",
                 "end": t.scheduled_end.isoformat() if t.scheduled_end else "",
                 "progress": t.progress or 0,
@@ -1042,10 +1125,10 @@ def effort_breakdown(date_from, date_to):
         theme = themes.get(task.theme_id)
         pj_row = by_project.setdefault(
             task.project_id if project else None,
-            {**blank(project.name if project else "(プロジェクト未割り当て)"), "color": project.color if project else None, "themes": {}},
+            {**blank(project.display_name if project else "(プロジェクト未割り当て)"), "color": project.color if project else None, "themes": {}},
         )
         theme_row = pj_row["themes"].setdefault(
-            task.theme_id if theme else None, blank(theme.name if theme else "(テーマ未割り当て)")
+            task.theme_id if theme else None, blank(theme.display_name if theme else "(テーマ未割り当て)")
         )
         status_row = by_status.setdefault(task.status or "(なし)", blank(task.status or "(なし)"))
         for row in (total, pj_row, theme_row, status_row):
@@ -1119,7 +1202,7 @@ def api_effort():
 @app.route('/api/projects')
 def api_projects():
     projects = Project.query.order_by(Project.name).all()
-    return jsonify([{'id': p.id, 'name': p.name} for p in projects])
+    return jsonify([{'id': p.id, 'name': p.display_name} for p in projects])
 
 
 @app.route('/undo', methods=['POST'])
@@ -1366,8 +1449,8 @@ def toggle_pin(worklog_id):
     db.session.commit()
     return redirect(request.referrer or url_for('worklogs'))
 
+with app.app_context():
+    init_db()
+
 if __name__ == '__main__':
-    with app.app_context():
-        # db.drop_all()
-        db.create_all()
     app.run(debug=True)

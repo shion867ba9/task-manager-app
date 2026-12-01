@@ -2,7 +2,7 @@
 {% block content %}
 <h2>作業実績：{{ worklog.task.title if worklog.task else '(フリーログ)' }}</h2>
 <div class="text-muted mb-2">
-  {% if project %}{{ project.name }}{% endif %}{% if theme %} / {{ theme.name }}{% endif %}
+  {% if project %}{{ project.display_name }}{% endif %}{% if theme %} / {{ theme.display_name }}{% endif %}
   <a href="{{ url_for('edit_worklog', worklog_id=worklog.id) }}" class="ms-2 small">タスク・時刻を編集</a>
 </div>
 
