@@ -190,9 +190,15 @@ function openSession() {
   sessionId = 0; // 二重に開かないための印
   fetch(`/api/worklog/${WORKLOG_ID}/session/open`, { method: 'POST' })
     .then(res => res.json()).then(data => {
+      $('#start-time').text(data.start_at);
+      if (document.hidden) {
+        // 応答を待つ間に隠れた場合は、数えずにすぐ閉じる
+        navigator.sendBeacon(`/api/session/${data.session_id}/close`);
+        sessionId = null;
+        return;
+      }
       sessionId = data.session_id;
       sessionOpenedAt = Date.now();
-      $('#start-time').text(data.start_at);
       $('#session-count').text(parseInt($('#session-count').text()) + 1);
       renderSessionTotal();
     }).catch(() => { sessionId = null; });
@@ -207,7 +213,7 @@ function closeSession() {
 document.addEventListener('visibilitychange', () => document.hidden ? closeSession() : openSession());
 window.addEventListener('pagehide', closeSession);
 setInterval(function() {
-  if (sessionId) fetch(`/api/session/${sessionId}/beat`, { method: 'POST' });
+  if (sessionId && !document.hidden) fetch(`/api/session/${sessionId}/beat`, { method: 'POST' });
   renderSessionTotal();
 }, 30000);
 renderSessionTotal();
