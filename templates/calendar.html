@@ -160,27 +160,6 @@
 <button id="undoBtn" class="btn btn-warning" style="position:fixed;right:20px;bottom:20px;z-index:999;">Undo</button>
 
 <script>
-function openEditTaskModal(taskId) {
-  $.get('/api/task/' + taskId, function(data) {
-    $('#edit_task_id').val(data.id);
-    $('#edit_title').val(data.title);
-    $('#edit_detail').val(data.detail);
-    $('#edit_scheduled_start').val(data.scheduled_start.slice(0,16));
-    $('#edit_scheduled_end').val(data.scheduled_end.slice(0,16));
-    $('#edit_weight').val(data.weight);
-    $('#edit_status').val(data.status);
-    $('#edit_is_completed').prop('checked', data.is_completed);
-    $('#edit_project_id').val(data.project_id);
-    $('#edit_theme_id').val(data.theme_id);
-    $('#editTaskModal').modal('show');
-    // Worklogボタンセット
-    if (data.worklog_ids && data.worklog_ids.length > 0) {
-      $('#worklogPageBtn').attr('href', '/worklog/page/' + data.worklog_ids[0]).show();
-    } else {
-      $('#worklogPageBtn').hide();
-    }
-  });
-}
 $('#undoBtn').on('click', function() {
     $.post('/undo', {}, function(resp) {
         if (resp.result === 'success') location.reload();
@@ -211,6 +190,11 @@ document.addEventListener('keydown', function(e) {
         $.post('/redo', function(res) { location.reload(); });
     }
 });
+
+function toLocalInput(dt) {
+  const pad = n => n.toString().padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
 
 document.addEventListener('DOMContentLoaded', function() {
   let selectedTaskIds = [];
@@ -312,32 +296,11 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   },
 
-  // 通常クリック（編集 or 実績記録）
+  // 通常クリック = 作業ページへ（実績があれば最新のものを開き、無ければ記録フォーム）。編集は右クリック
   eventClick: function(info) {
-    if (selectedTaskIds.length > 1) return; // 複数選択中は編集無効
-
-    // 既存予定タスククリック→「この予定で実績記録」
-    const data = info.event.extendedProps;
-    const startAt = info.event.start.toISOString().slice(0,16);
-    const taskId = info.event.id;
-    const worklogId = data.worklog_id;
-    if (confirm("このタスクで実績記録を入力しますか？")) {
-      window.location.href = "/worklog/new?task_id=" + taskId + "&start_at=" + encodeURIComponent(startAt);
-    }
-    if (data.latest_worklog_id) {
-      $('#worklogPageBtn').attr('href', '/worklog/page/' + data.latest_worklog_id).show();
-    } else {
-      $('#worklogPageBtn').hide();
-    }
-    if (worklogId) {
-    // if (data.worklog_ids && data.worklog_ids.length > 0) {
-        window.open('/worklog/page/' + worklogId, '_blank');
-    } else {
-        // 未作成の場合は実績入力フォームへ（現状維持）
-        const startAt = info.event.start ? info.event.start.toISOString().slice(0,16) : '';
-        window.location.href = `/worklog/new?task_id=${taskId}&start_at=${startAt}`;
-    }
-    $('#editTaskModal').modal('show');
+    if (info.jsEvent.ctrlKey || selectedTaskIds.length > 0) return; // 複数選択の操作中は遷移しない
+    const startAt = info.event.start ? toLocalInput(info.event.start) : '';
+    window.location.href = '/worklog/new?task_id=' + info.event.id + '&start_at=' + encodeURIComponent(startAt);
   },
   select: function(info) {
     $('#addTaskModal').modal('show');
@@ -382,19 +345,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
   calendar.render();
 
-  calendar.on('eventClick', function(info) {
-    const event = info.event;
-    const worklogId = event.extendedProps.worklog_id;
-    if (worklogId) {
-      // 作業実績ページへダイレクト遷移
-      window.location.href('/worklog/page/' + worklogId, '_blank');
-    } else {
-      // 実績入力フォームへ（タスクIDと開始時刻付き）
-      const startAt = event.start ? event.start.toISOString().slice(0,16) : '';
-      window.location.href(`/worklog/new?task_id=${event.id}&start_at=${startAt}`, '_blank');
-    }
-  });
-  
   // 編集フォーム送信処理
   $('#editTaskForm').off('submit').on('submit', function(e) {
     e.preventDefault();
@@ -499,8 +449,8 @@ function openEditTaskModal(taskId) {
     $('#edit_theme_id').val(data.theme_id);
     $('#editTaskModal').modal('show');
     // Worklogボタンセット
-    if (data.worklog_ids && data.worklog_ids.length > 0) {
-      $('#worklogPageBtn').attr('href', '/worklog/page/' + data.worklog_ids[0]).show();
+    if (data.latest_worklog_id) {
+      $('#worklogPageBtn').attr('href', '/worklog/page/' + data.latest_worklog_id).show();
     } else {
       $('#worklogPageBtn').hide();
     }

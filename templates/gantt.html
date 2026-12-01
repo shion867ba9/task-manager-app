@@ -31,13 +31,13 @@
   <button class="btn btn-secondary" onclick="setViewMode('Month')">月</button>
 </div>
 
+<button type="button" id="addTaskBtn" class="btn btn-primary mb-3 ml-2">＋ タスクを追加</button>
+
 <!-- 検索窓 -->
 <input type="text" id="ganttFilter" class="form-control mb-2" placeholder="タスク名・キーワード検索">
 
 <!-- ガント本体 -->
 <div id="gantt" style="width:100%; min-height:600px;"></div>
-
-{% endblock %}
 
 <!-- 編集用モーダル -->
 <div class="modal fade" id="editTaskModal" tabindex="-1" role="dialog">
@@ -74,6 +74,54 @@
     </form>
   </div>
 </div>
+
+<!-- 追加用モーダル -->
+<div class="modal fade" id="addTaskModal" tabindex="-1" role="dialog">
+  <div class="modal-dialog" role="document">
+    <form id="addTaskForm" method="post">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">タスク追加</h5>
+          <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+        </div>
+        <div class="modal-body">
+          <label>プロジェクト</label>
+          <select name="project_id" id="add_project_id" class="form-control mb-2">
+            <option value="">--- 未選択 ---</option>
+            {% for pj in projects %}
+            <option value="{{ pj.id }}">{{ pj.name }}</option>
+            {% endfor %}
+          </select>
+          <label>テーマ</label>
+          <select name="theme_id" id="add_theme_id" class="form-control mb-2">
+            <option value="">--- 未選択 ---</option>
+            {% for th in themes %}
+            <option value="{{ th.id }}" data-project="{{ th.project_id or '' }}">{{ th.name }}</option>
+            {% endfor %}
+          </select>
+          <input type="text" name="title" class="form-control mb-2" placeholder="タイトル" required>
+          <textarea name="detail" class="form-control mb-2" placeholder="詳細"></textarea>
+          <label>開始日時</label>
+          <input type="datetime-local" name="scheduled_start" id="add_scheduled_start" class="form-control mb-2" required>
+          <label>終了日時</label>
+          <input type="datetime-local" name="scheduled_end" id="add_scheduled_end" class="form-control mb-2" required>
+          <input type="number" name="weight" class="form-control mb-2" placeholder="重み(デフォルト10)" value="10">
+          <select name="status" class="form-control mb-2">
+            <option value="未着手">未着手</option>
+            <option value="進行中">進行中</option>
+            <option value="完了">完了</option>
+            <option value="凍結">凍結</option>
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">追加</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
 
 {% block scripts %}
 <style>
@@ -118,7 +166,8 @@ function drawGantt(data, mode) {
             </div>`;
         },
         on_click: function(task) {
-            // 編集モーダル開く
+            // 編集できるのはタスクの棒だけ（プロジェクト・テーマは各一覧から）
+            if (!task.id.startsWith('task-')) return;
             var id = task.id.replace('task-', '');
             $.get('/api/task/' + id, function(data) {
                 $('#edit_task_id').val(data.id);
@@ -210,6 +259,35 @@ $(function() {
           task.name.toLowerCase().includes(keyword)
       );
       drawGantt(filtered, currentMode);
+  });
+
+  // 追加
+  $('#addTaskBtn').on('click', function() {
+      const pad = n => n.toString().padStart(2, '0');
+      const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
+      const start = new Date();
+      start.setHours(start.getHours() + 1);
+      const end = new Date(start.getTime() + 60 * 60 * 1000);
+      $('#addTaskForm')[0].reset();
+      $('#add_project_id').val(currentProject).trigger('change');
+      $('#add_scheduled_start').val(fmt(start));
+      $('#add_scheduled_end').val(fmt(end));
+      $('#addTaskModal').modal('show');
+  });
+  $('#add_project_id').on('change', function() {
+      const pj = $(this).val();
+      $('#add_theme_id option').each(function() {
+          const own = String($(this).data('project') || '');
+          $(this).toggle(!pj || !this.value || own === pj);
+      });
+      $('#add_theme_id').val('');
+  });
+  $('#addTaskForm').on('submit', function(e) {
+      e.preventDefault();
+      $.post('/task/new', $(this).serialize(), function() {
+          $('#addTaskModal').modal('hide');
+          reloadGantt();
+      }).fail(function() { alert('タスクの追加に失敗しました'); });
   });
 
   // 編集保存

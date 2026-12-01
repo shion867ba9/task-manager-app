@@ -2,19 +2,26 @@
 {% block content %}
 <h2>作業実績記録</h2>
 <form method="post">
-    <input type="hidden" name="log_id" value="{{ worklog.id }}">
-    <input type="hidden" name="task_id" value="{{ selected_task.id if selected_task else '' }}">
+    <input type="hidden" name="log_id" value="{{ worklog.id if worklog else '' }}">
+    {% set current_task_id = selected_task.id if selected_task else (worklog.task_id if worklog else None) %}
     <div class="form-group">
         <label>予定タスク</label>
-            <select name="task_id" class="form-control">
+            <select name="task_id" id="task-select" class="form-control">
                 <option value="">--フリーログ--</option>
                 {% for t in tasks %}
                 <option value="{{ t.id }}"
-                    {% if selected_task and selected_task.id == t.id %}selected{% endif %}>
+                    {% if current_task_id == t.id %}selected{% endif %}>
                     {{ t.title }} ({{ t.scheduled_start }})
                 </option>
                 {% endfor %}
             </select>
+    </div>
+    <div class="form-group">
+        <label>プロジェクト / テーマ</label>
+        <div class="form-row">
+            <div class="col"><input type="text" id="project-name" class="form-control" readonly></div>
+            <div class="col"><input type="text" id="theme-name" class="form-control" readonly></div>
+        </div>
     </div>
     <div class="form-group">
         <label>開始日時</label>
@@ -22,20 +29,19 @@
     </div>
     <div class="form-group">
         <label>終了日時</label>
-        <input type="datetime-local" name="end_at" class="form-control">
+        <input type="datetime-local" name="end_at" class="form-control" value="{{ worklog.end_at.strftime('%Y-%m-%dT%H:%M') if worklog and worklog.end_at else '' }}">
     </div>
     <div class="form-group">
         <label>ステータス</label>
         <select name="status" class="form-control">
-            <option value="実績">実績</option>
-            <option value="割込み">割込み</option>
-            <option value="MTG">MTG</option>
-            <option value="フリーログ">フリーログ</option>
+            {% for st in ['実績', '割込み', 'MTG', 'フリーログ'] %}
+            <option value="{{ st }}" {% if worklog and worklog.status == st %}selected{% endif %}>{{ st }}</option>
+            {% endfor %}
         </select>
     </div>
     <div class="form-group">
         <label>メモ</label>
-        <textarea name="memo" class="form-control"></textarea>
+        <textarea name="memo" class="form-control">{{ worklog.memo if worklog and worklog.memo else '' }}</textarea>
     </div>
     <div class="form-group mt-3">
         <button type="submit" class="btn btn-primary">記録</button>
@@ -43,7 +49,6 @@
             <a href="{{ url_for('worklog_page', worklog_id=worklog.id) }}" class="btn btn-info ml-2" target="_blank">作業ページを開く</a>
         {% endif %}
     </div>
-    <!-- <button type="submit" class="btn btn-primary">記録</button> -->
 </form>
 
 
