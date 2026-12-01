@@ -15,6 +15,7 @@ $(document).on('click', '.quick-create', function() {
       if (kind === 'theme') option.attr('data-project', created.project_id || '');
       $(`#add_${kind}_id`).append(option).val(String(created.id));
       if (kind === 'project') $('#add_project_id').trigger('change');
+      $(document).trigger('quick-created', [kind, created]);
     }).fail(function() { alert(`${label}を作れませんでした`); });
   });
 });

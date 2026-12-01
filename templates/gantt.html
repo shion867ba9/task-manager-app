@@ -287,10 +287,22 @@ $(function() {
   });
   $('#addTaskForm').on('submit', function(e) {
       e.preventDefault();
+      const addedProject = $('#add_project_id').val() || '';
       $.post('/task/new', $(this).serialize(), function() {
           $('#addTaskModal').modal('hide');
-          reloadGantt();
+          // 絞り込み中に別のプロジェクトへ追加したら、追加した予定が見えるよう絞り込みを切り替える
+          const filter = $('#project-select').val() || '';
+          if (filter && filter !== addedProject) {
+              $('#project-select').val(addedProject).trigger('change');
+          } else {
+              reloadGantt();
+          }
       }).fail(function() { alert('タスクの追加に失敗しました'); });
+  });
+  // その場で作ったプロジェクトを、絞り込みの選択肢にも足す
+  $(document).on('quick-created', function(e, kind, created) {
+      if (kind !== 'project') return;
+      $('#project-select').append($('<option>').val(created.id).text(created.display_name));
   });
 
   // 編集保存
