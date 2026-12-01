@@ -1,0 +1,115 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2>工数ダッシュボード</h2>
+
+<form method="get" class="d-flex flex-wrap align-items-center mb-3" style="gap:.5rem;">
+  <input type="date" name="from" value="{{ data.from }}" class="form-control" style="width:170px;">
+  <span>〜</span>
+  <input type="date" name="to" value="{{ data.to }}" class="form-control" style="width:170px;">
+  <button type="submit" class="btn btn-primary">表示</button>
+  {% for p in presets %}
+  <a href="{{ url_for('dashboard', **{'from': p.from, 'to': p.to}) }}"
+     class="btn btn-sm {{ 'btn-secondary' if p.from == data.from and p.to == data.to else 'btn-outline-secondary' }}">{{ p.label }}</a>
+  {% endfor %}
+</form>
+
+{% set total = data.total %}
+<div class="effort-tiles mb-4">
+  <div class="effort-tile">
+    <div class="effort-tile-label">予定時間</div>
+    <div class="effort-tile-value">{{ '%.1f'|format(total.planned) }}<small> h</small></div>
+  </div>
+  <div class="effort-tile">
+    <div class="effort-tile-label">予定の件数</div>
+    <div class="effort-tile-value">{{ total.tasks }}<small> 件</small></div>
+  </div>
+  <div class="effort-tile">
+    <div class="effort-tile-label">実績を付けた予定</div>
+    <div class="effort-tile-value">{{ total.with_worklog }}<small> / {{ total.tasks }} 件</small></div>
+  </div>
+</div>
+
+{% if not total.tasks %}
+<p class="text-muted">この期間に予定はありません。</p>
+{% else %}
+
+{% macro effort_table(title, rows, nested) %}
+{% set max_planned = rows|map(attribute='planned')|max %}
+<h5 class="mt-4">{{ title }}</h5>
+<table class="table table-sm effort-table">
+  <thead>
+    <tr>
+      <th style="width:26%;"></th>
+      <th>予定時間（h）</th>
+      <th class="text-end" style="width:8%;">割合</th>
+      <th class="text-end" style="width:7%;">件数</th>
+      <th class="text-end" style="width:11%;" title="実績の開始〜終了の合計">実績 h</th>
+      <th class="text-end" style="width:11%;" title="作業ページを表示していた時間の合計（自動記録）">開いていた h</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr class="effort-row">
+      <td>
+        {% if row.color is defined %}<span class="effort-dot" style="background:{{ row.color or '#d3d3d3' }};"></span>{% endif %}
+        <b>{{ row.name }}</b>
+      </td>
+      <td>{{ bar(row, max_planned, data.total.planned, false) }}</td>
+      <td class="text-end">{{ '%.0f'|format(100 * row.planned / data.total.planned) }}%</td>
+      <td class="text-end">{{ row.tasks }}</td>
+      <td class="text-end text-muted">{{ '%.1f'|format(row.actual) if row.actual else '-' }}</td>
+      <td class="text-end text-muted">{{ '%.1f'|format(row.opened) if row.opened else '-' }}</td>
+    </tr>
+    {% if nested %}
+    {% for th in row.themes %}
+    <tr class="effort-sub">
+      <td class="ps-4">{{ th.name }}</td>
+      <td>{{ bar(th, max_planned, data.total.planned, true) }}</td>
+      <td class="text-end">{{ '%.0f'|format(100 * th.planned / data.total.planned) }}%</td>
+      <td class="text-end">{{ th.tasks }}</td>
+      <td class="text-end text-muted">{{ '%.1f'|format(th.actual) if th.actual else '-' }}</td>
+      <td class="text-end text-muted">{{ '%.1f'|format(th.opened) if th.opened else '-' }}</td>
+    </tr>
+    {% endfor %}
+    {% endif %}
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro bar(row, max_planned, total_planned, sub) %}
+<div class="effort-bar-wrap" title="{{ row.name }}: 予定 {{ '%.2f'|format(row.planned) }} h（{{ row.tasks }} 件）">
+  <div class="effort-bar{{ ' effort-bar-sub' if sub else '' }}" style="width:{{ '%.2f'|format(88 * row.planned / max_planned) }}%;"></div>
+  <span class="effort-bar-value">{{ '%.1f'|format(row.planned) }}</span>
+</div>
+{% endmacro %}
+
+{{ effort_table('プロジェクト > テーマ', data.projects, true) }}
+{{ effort_table('ステータス別', data.statuses, false) }}
+
+<p class="text-muted small mt-3">
+  集計条件: カレンダーの予定（タスクの開始〜終了）のうち、{{ data.from }} 〜 {{ data.to }} に重なる時間を合計。
+  「実績 h」は実績の開始〜終了、「開いていた h」は作業ページを表示していた時間で、どちらも参考値。
+  同じ数字は <a href="{{ url_for('api_effort', **{'from': data.from, 'to': data.to}) }}">JSON</a> でも取れます。
+</p>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<style>
+.effort-tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+.effort-tile { border: 1px solid #dedede; border-radius: 8px; padding: 10px 16px; min-width: 170px; }
+.effort-tile-label { color: #666666; font-size: .85rem; }
+.effort-tile-value { color: #191919; font-size: 1.9rem; font-weight: 600; line-height: 1.2; }
+.effort-tile-value small { font-size: .9rem; font-weight: 400; color: #666666; }
+.effort-table th { color: #666666; font-weight: 400; font-size: .85rem; border-bottom-color: #dedede; }
+.effort-table td { vertical-align: middle; border-color: #efefef; color: #191919; }
+.effort-sub td { color: #444444; font-size: .92rem; }
+.effort-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #999; margin-right: 6px; }
+.effort-bar-wrap { display: flex; align-items: center; gap: 6px; }
+.effort-bar { height: 14px; min-width: 2px; background: #257de0; border-radius: 0 4px 4px 0; }
+.effort-bar-sub { height: 8px; background: #84b9f3; }
+.effort-bar-wrap:hover .effort-bar { background: #1757ac; }
+.effort-bar-value { font-size: .85rem; color: #191919; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
