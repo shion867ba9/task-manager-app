@@ -921,18 +921,37 @@ def api_session_open(log_id):
     return jsonify({'session_id': session.id, 'start_at': log.start_at.strftime('%Y-%m-%d %H:%M:%S')})
 
 
+SESSION_GAP_SECONDS = 120  # 生存確認（30秒ごと）がこれ以上途切れたら、スリープなどで離れていたとみなす
+
+
 @app.route('/api/session/<int:session_id>/<action>', methods=['POST'])
 def api_session_update(session_id, action):
     if action not in ('beat', 'close'):
         return jsonify({'result': 'unknown action'}), 404
     session = WorkSession.query.get_or_404(session_id)
     now = datetime.now().replace(microsecond=0)
+    current_id = session.id
     if session.closed_at is None:
-        session.last_seen_at = now
-        if action == 'close':
-            session.closed_at = now
+        gap = (now - session.last_seen_at).total_seconds()
+        if gap > SESSION_GAP_SECONDS:
+            # 途切れていた間は数えない。前の区間は最後に確認できた時刻で打ち切る
+            session.closed_at = session.last_seen_at
+            if action == 'beat':
+                resumed = WorkSession(worklog_id=session.worklog_id, opened_at=now, last_seen_at=now)
+                db.session.add(resumed)
+                db.session.flush()
+                current_id = resumed.id
+        else:
+            session.last_seen_at = now
+            if action == 'close':
+                session.closed_at = now
         db.session.commit()
-    return jsonify({'result': 'ok', 'total_seconds': session_seconds(session.worklog_id)})
+    return jsonify({
+        'result': 'ok',
+        'session_id': current_id,
+        'total_seconds': session_seconds(session.worklog_id),
+        'session_count': WorkSession.query.filter_by(worklog_id=session.worklog_id).count(),
+    })
 
 
 def session_seconds(worklog_id):
