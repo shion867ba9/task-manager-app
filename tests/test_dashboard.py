@@ -39,3 +39,13 @@ def test_dashboard_pages(ctx) -> None:
     assert "予定はありません" in c.get("/dashboard?from=2020-01-01&to=2020-01-02").get_data(as_text=True)
     assert c.get("/dashboard?from=bad").status_code == 200
     assert c.get("/api/effort?from=2026-12-07&to=2026-12-01").get_json()["total"]["planned"] == 3.0
+
+
+def test_tiny_overlap_does_not_break_page(ctx) -> None:
+    ctx.Task.query.delete()
+    ctx.db.session.add(ctx.Task(title="日またぎ", scheduled_start=datetime(2026, 12, 1, 23, 59, 50), scheduled_end=datetime(2026, 12, 2, 1)))
+    ctx.db.session.commit()
+    data = ctx.effort_breakdown(date(2026, 12, 1), date(2026, 12, 1))
+    assert data["total"]["planned"] == 0.0 and data["total"]["tasks"] == 1
+    r = ctx.app.test_client().get("/dashboard?from=2026-12-01&to=2026-12-01")
+    assert r.status_code == 200 and "日またぎ" not in r.get_data(as_text=True) and "0%" in r.get_data(as_text=True)
