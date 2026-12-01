@@ -45,6 +45,8 @@ def test_existing_db_gets_code_column(tmp_path, monkeypatch) -> None:
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)
     con.execute("CREATE TABLE project (id INTEGER PRIMARY KEY, name VARCHAR(100), description VARCHAR(500), progress INTEGER, status VARCHAR(20), scheduled_start DATE, scheduled_end DATE, start_date_actual DATE, end_date_actual DATE, label VARCHAR(100), color VARCHAR(7))")
+    con.execute("CREATE TABLE task_work_log (id INTEGER PRIMARY KEY, task_id INTEGER, work_date DATE, start_at DATETIME, end_at DATETIME, work_time FLOAT, status VARCHAR(20), memo VARCHAR(500), project_id INTEGER, theme_id INTEGER, is_pinned BOOLEAN)")
+    con.execute("INSERT INTO task_work_log (memo) VALUES ('昔のメモ')")
     con.execute("INSERT INTO project (name) VALUES ('01_既存案件')")
     con.commit()
     con.close()
@@ -56,5 +58,7 @@ def test_existing_db_gets_code_column(tmp_path, monkeypatch) -> None:
         pj = m.Project.query.one()
         assert pj.code is None and pj.display_name == "01_既存案件"
         assert m.app.test_client().get("/projects").status_code == 200
+        assert m.TaskWorkLog.query.one().summary is None
+        assert m.app.test_client().get("/worklog/page/1").status_code == 200
         m.db.session.remove()
     sys.modules.pop("app", None)
