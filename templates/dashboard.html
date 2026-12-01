@@ -34,7 +34,8 @@
 {% else %}
 
 {% macro effort_table(title, rows, nested) %}
-{% set max_planned = rows|map(attribute='planned')|max %}
+{% set max_planned = (rows|map(attribute='planned')|max) or 1 %}
+{% set total_planned = data.total.planned or 1 %}
 <h5 class="mt-4">{{ title }}</h5>
 <table class="table table-sm effort-table">
   <thead>
@@ -55,7 +56,7 @@
         <b>{{ row.name }}</b>
       </td>
       <td>{{ bar(row, max_planned, data.total.planned, false) }}</td>
-      <td class="text-end">{{ '%.0f'|format(100 * row.planned / data.total.planned) }}%</td>
+      <td class="text-end">{{ '%.0f'|format(100 * row.planned / total_planned) }}%</td>
       <td class="text-end">{{ row.tasks }}</td>
       <td class="text-end text-muted">{{ '%.1f'|format(row.actual) if row.actual else '-' }}</td>
       <td class="text-end text-muted">{{ '%.1f'|format(row.opened) if row.opened else '-' }}</td>
@@ -65,7 +66,7 @@
     <tr class="effort-sub">
       <td class="ps-4">{{ th.name }}</td>
       <td>{{ bar(th, max_planned, data.total.planned, true) }}</td>
-      <td class="text-end">{{ '%.0f'|format(100 * th.planned / data.total.planned) }}%</td>
+      <td class="text-end">{{ '%.0f'|format(100 * th.planned / total_planned) }}%</td>
       <td class="text-end">{{ th.tasks }}</td>
       <td class="text-end text-muted">{{ '%.1f'|format(th.actual) if th.actual else '-' }}</td>
       <td class="text-end text-muted">{{ '%.1f'|format(th.opened) if th.opened else '-' }}</td>
