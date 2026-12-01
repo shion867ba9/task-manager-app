@@ -8,8 +8,12 @@ import re
 import json
 import glob
 
+import llm
+import summarize as summarizer
+
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+llm.load_env_file(os.path.join(BASE_DIR, ".env"))
 db_path = os.path.abspath(os.environ.get("TASKAPP_DB") or os.path.join(BASE_DIR, "db", "app.db"))
 os.makedirs(os.path.dirname(db_path), exist_ok=True)
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
@@ -73,6 +77,8 @@ class TaskWorkLog(db.Model):  # タスクの作業実績
     project_id = db.Column(db.Integer, db.ForeignKey('project.id'), nullable=True)
     theme_id = db.Column(db.Integer, db.ForeignKey('theme.id'), nullable=True)
     is_pinned = db.Column(db.Boolean, default=False)  # ★追加
+    summary = db.Column(db.Text)    # 他の人に見せる用のまとめ（LLM が下書きし、人が直す）
+    flow_hint = db.Column(db.Text)  # 会議の流れのヒント（本人が後から1〜3行で書く）
 
 class Project(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -174,10 +180,16 @@ def form_code(kind, creating):
 def init_db():
     db.create_all()
     # 既存の DB に後から足した列を追加する（SQLite は create_all では列が増えない）
-    for table in ('project', 'theme'):
+    added = {
+        'project': [('code', 'VARCHAR(20)')],
+        'theme': [('code', 'VARCHAR(20)')],
+        'task_work_log': [('summary', 'TEXT'), ('flow_hint', 'TEXT')],
+    }
+    for table, new_columns in added.items():
         columns = [row[1] for row in db.session.execute(db.text(f'PRAGMA table_info({table})'))]
-        if 'code' not in columns:
-            db.session.execute(db.text(f'ALTER TABLE {table} ADD COLUMN code VARCHAR(20)'))
+        for name, sql_type in new_columns:
+            if name not in columns:
+                db.session.execute(db.text(f'ALTER TABLE {table} ADD COLUMN {name} {sql_type}'))
     db.session.commit()
 
 
@@ -1358,6 +1370,10 @@ def worklog_page(worklog_id):
     # 保存処理（例：メモの保存）
     if request.method == 'POST':
         log.memo = request.form.get('memo', '')
+        if 'summary' in request.form:
+            log.summary = request.form['summary']
+        if 'flow_hint' in request.form:
+            log.flow_hint = request.form['flow_hint']
         db.session.commit()
         return redirect(url_for('worklog_page', worklog_id=log.id))
 
@@ -1377,7 +1393,88 @@ def worklog_page(worklog_id):
         theme=selected_theme,
         session_count=WorkSession.query.filter_by(worklog_id=log.id).count(),
         session_total=session_seconds(log.id),
+        llm_ready=llm.is_configured(),
     )
+
+
+def worklog_title(log):
+    task = db.session.get(Task, log.task_id) if log.task_id else None
+    return task.title if task else ''
+
+
+@app.route('/api/worklog/<int:worklog_id>/summarize', methods=['POST'])
+def api_worklog_summarize(worklog_id):
+    # 画面のいまの内容（未保存でも）から下書きを作って返す。保存は画面の「保存」で行う
+    log = TaskWorkLog.query.get_or_404(worklog_id)
+    memo = request.form.get('memo', log.memo or '')
+    hint = request.form.get('flow_hint', log.flow_hint or '')
+    if not memo.strip():
+        return jsonify({'error': 'メモが空です'}), 400
+    try:
+        result = summarizer.summarize(memo, hint, llm.complete, worklog_title(log))
+    except llm.LLMError as e:
+        return jsonify({'error': str(e)}), 502
+    return jsonify(result)
+
+
+@app.route('/api/worklog/<int:worklog_id>/summary_prompt', methods=['POST'])
+def api_worklog_summary_prompt(worklog_id):
+    log = TaskWorkLog.query.get_or_404(worklog_id)
+    memo = request.form.get('memo', log.memo or '')
+    hint = request.form.get('flow_hint', log.flow_hint or '')
+    return jsonify({'prompt': summarizer.manual_prompt(memo, hint, worklog_title(log))})
+
+
+@app.route('/settings/llm')
+def llm_settings():
+    return render_template('llm_settings.html', info=llm.describe(), env_path=os.path.join(BASE_DIR, '.env'))
+
+
+@app.route('/api/llm/test', methods=['POST'])
+def api_llm_test():
+    try:
+        reply = llm.complete('接続テストです。', '「OK」とだけ返してください。')
+    except llm.LLMError as e:
+        return jsonify({'ok': False, 'message': str(e)})
+    return jsonify({'ok': True, 'message': reply.strip()[:200]})
+
+
+@app.route('/api/worklogs')
+def api_worklogs():
+    # エージェントや外部の処理が実績をまとめて読むための口
+    query = TaskWorkLog.query
+    date_from = request.args.get('from')
+    date_to = request.args.get('to')
+    try:
+        if date_from:
+            query = query.filter(TaskWorkLog.start_at >= datetime.strptime(date_from, '%Y-%m-%d'))
+        if date_to:
+            query = query.filter(TaskWorkLog.start_at < datetime.strptime(date_to, '%Y-%m-%d') + timedelta(days=1))
+    except ValueError:
+        return jsonify({'error': 'from / to は YYYY-MM-DD'}), 400
+    project_id = request.args.get('project_id', type=int)
+    rows = []
+    for log in query.order_by(TaskWorkLog.start_at).all():
+        task = db.session.get(Task, log.task_id) if log.task_id else None
+        project = task.project if task else None
+        theme = task.theme if task else None
+        if project_id and (not project or project.id != project_id):
+            continue
+        rows.append({
+            'id': log.id,
+            'task': task.title if task else None,
+            'project': project.display_name if project else None,
+            'project_id': project.id if project else None,
+            'theme': theme.display_name if theme else None,
+            'status': log.status,
+            'start_at': log.start_at.isoformat() if log.start_at else None,
+            'end_at': log.end_at.isoformat() if log.end_at else None,
+            'is_pinned': bool(log.is_pinned),
+            'flow_hint': log.flow_hint or '',
+            'summary': log.summary or '',
+            'memo': log.memo or '',
+        })
+    return jsonify(rows)
 
 @app.route("/upload_image", methods=["POST"])
 def upload_image():

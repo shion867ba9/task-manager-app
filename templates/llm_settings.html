@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2>LLM の接続設定</h2>
+<p>
+  設定は <code>{{ env_path }}</code> に書きます（<code>.env.example</code> をコピーして埋める）。書き換えたらアプリを再起動してください。
+  必須の4項目がそろうと、作業ページに「LLM でまとめを作る」ボタンが出ます。
+</p>
+
+<table class="table table-sm" style="max-width:760px;">
+  <thead><tr><th>項目</th><th>いまの値</th><th></th></tr></thead>
+  <tbody>
+    {% for key in info.required %}
+    <tr>
+      <td><code>{{ key }}</code></td>
+      <td>{{ info['values'][key] or '（未設定）' }}</td>
+      <td>{{ '必須・未設定' if key in info.missing else '必須' }}</td>
+    </tr>
+    {% endfor %}
+    {% for key in info.optional %}
+    <tr class="text-muted">
+      <td><code>{{ key }}</code></td>
+      <td>{{ info['values'][key] or '（既定値）' }}</td>
+      <td>任意</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<button id="llm-test-btn" class="btn btn-primary" {{ 'disabled' if info.missing else '' }}>接続テスト</button>
+<pre id="llm-test-result" class="border rounded p-2 mt-3" style="white-space:pre-wrap; min-height:3em; background:#f8f8f8;">{{ '未設定の項目があります: ' + info.missing|join(', ') if info.missing else '' }}</pre>
+
+<h5 class="mt-4">つなげる先</h5>
+<ul>
+  <li><code>LLM_API_STYLE=openai</code>: OpenAI 互換（<code>…/chat/completions</code>）。社内ゲートウェイの多くはこの形です。</li>
+  <li><code>LLM_API_STYLE=anthropic</code>: Anthropic の Messages 形式（<code>…/v1/messages</code>）。</li>
+  <li>固定のキーやトークンで呼べる接続先が対象です。署名が要る認証や、短時間で切れるトークンには対応していません。</li>
+  <li>接続できない環境では、作業ページの「依頼文をコピー」でチャット画面に貼る方法が使えます。</li>
+</ul>
+{% endblock %}
+
+{% block scripts %}
+<script>
+$('#llm-test-btn').on('click', function() {
+  const button = $(this).prop('disabled', true);
+  $('#llm-test-result').text('接続中…');
+  $.post('/api/llm/test').done(function(result) {
+    $('#llm-test-result').text((result.ok ? '成功: ' : '失敗: ') + result.message);
+  }).fail(function(xhr) {
+    $('#llm-test-result').text('失敗: ' + xhr.statusText);
+  }).always(() => button.prop('disabled', false));
+});
+</script>
+{% endblock %}
