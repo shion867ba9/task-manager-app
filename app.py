@@ -1000,6 +1000,122 @@ def gantt_data():
             })
     return jsonify(tasks)
 
+def clipped_hours(start, end, period_start, period_end):
+    if not start or not end:
+        return 0.0
+    start = start.replace(tzinfo=None)
+    end = end.replace(tzinfo=None)
+    seconds = (min(end, period_end) - max(start, period_start)).total_seconds()
+    return max(0.0, seconds) / 3600
+
+
+def effort_breakdown(date_from, date_to):
+    # 予定（カレンダーのブロック）を基準に、期間内に重なる時間をプロジェクト > テーマで集計する
+    period_start = datetime.combine(date_from, datetime.min.time())
+    period_end = datetime.combine(date_to, datetime.min.time()) + timedelta(days=1)
+    projects = {p.id: p for p in Project.query.all()}
+    themes = {t.id: t for t in Theme.query.all()}
+    logs_by_task = {}
+    for log in TaskWorkLog.query.filter(TaskWorkLog.task_id.isnot(None)).all():
+        logs_by_task.setdefault(log.task_id, []).append(log)
+    sessions_by_log = {}
+    for ws in WorkSession.query.all():
+        sessions_by_log.setdefault(ws.worklog_id, []).append(ws)
+
+    def blank(name):
+        return {"name": name, "planned": 0.0, "actual": 0.0, "opened": 0.0, "tasks": 0, "with_worklog": 0}
+
+    total = blank("合計")
+    by_project = {}
+    by_status = {}
+    for task in Task.query.all():
+        planned = clipped_hours(task.scheduled_start, task.scheduled_end, period_start, period_end)
+        if planned <= 0:
+            continue
+        logs = logs_by_task.get(task.id, [])
+        actual = sum(clipped_hours(w.start_at, w.end_at, period_start, period_end) for w in logs)
+        opened = sum(
+            clipped_hours(ws.opened_at, ws.closed_at or ws.last_seen_at, period_start, period_end)
+            for w in logs for ws in sessions_by_log.get(w.id, [])
+        )
+        project = projects.get(task.project_id)
+        theme = themes.get(task.theme_id)
+        pj_row = by_project.setdefault(
+            task.project_id if project else None,
+            {**blank(project.name if project else "(プロジェクト未割り当て)"), "color": project.color if project else None, "themes": {}},
+        )
+        theme_row = pj_row["themes"].setdefault(
+            task.theme_id if theme else None, blank(theme.name if theme else "(テーマ未割り当て)")
+        )
+        status_row = by_status.setdefault(task.status or "(なし)", blank(task.status or "(なし)"))
+        for row in (total, pj_row, theme_row, status_row):
+            row["planned"] += planned
+            row["actual"] += actual
+            row["opened"] += opened
+            row["tasks"] += 1
+            row["with_worklog"] += 1 if logs else 0
+
+    def finish(row):
+        for key in ("planned", "actual", "opened"):
+            row[key] = round(row[key], 2)
+        return row
+
+    project_rows = sorted(by_project.values(), key=lambda r: -r["planned"])
+    for row in project_rows:
+        row["themes"] = sorted((finish(t) for t in row["themes"].values()), key=lambda r: -r["planned"])
+        finish(row)
+    return {
+        "from": date_from.isoformat(),
+        "to": date_to.isoformat(),
+        "total": finish(total),
+        "projects": project_rows,
+        "statuses": sorted((finish(r) for r in by_status.values()), key=lambda r: -r["planned"]),
+    }
+
+
+def parse_period(args):
+    today = datetime.now().date()
+    default_from = today - timedelta(days=today.weekday())
+    try:
+        date_from = datetime.strptime(args.get('from', ''), '%Y-%m-%d').date()
+    except ValueError:
+        date_from = default_from
+    try:
+        date_to = datetime.strptime(args.get('to', ''), '%Y-%m-%d').date()
+    except ValueError:
+        date_to = date_from + timedelta(days=6)
+    if date_to < date_from:
+        date_from, date_to = date_to, date_from
+    return date_from, date_to
+
+
+@app.route('/dashboard')
+def dashboard():
+    date_from, date_to = parse_period(request.args)
+    today = datetime.now().date()
+    week_start = today - timedelta(days=today.weekday())
+    month_start = today.replace(day=1)
+    last_month_end = month_start - timedelta(days=1)
+    next_month_start = (month_start + timedelta(days=32)).replace(day=1)
+    presets = [
+        ("今週", week_start, week_start + timedelta(days=6)),
+        ("先週", week_start - timedelta(days=7), week_start - timedelta(days=1)),
+        ("今月", month_start, next_month_start - timedelta(days=1)),
+        ("先月", last_month_end.replace(day=1), last_month_end),
+    ]
+    return render_template(
+        'dashboard.html',
+        data=effort_breakdown(date_from, date_to),
+        presets=[{"label": label, "from": f.isoformat(), "to": t.isoformat()} for label, f, t in presets],
+    )
+
+
+@app.route('/api/effort')
+def api_effort():
+    date_from, date_to = parse_period(request.args)
+    return jsonify(effort_breakdown(date_from, date_to))
+
+
 @app.route('/api/projects')
 def api_projects():
     projects = Project.query.order_by(Project.name).all()
